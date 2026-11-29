@@ -131,21 +131,21 @@
 
   /* ── Nav bottom bar — TomTom style circular buttons ── */
   #navBottomBar {
-    position: absolute; bottom: 0; left: 0; z-index: 1100;
-    display: none; gap: 10px; align-items: center;
-    padding: 10px 14px calc(10px + var(--safe-bottom));
+    position: absolute; bottom: 0; left: 0; right: 0; z-index: 1100;
+    display: none; gap: 12px; align-items: center; justify-content: center;
+    padding: 12px 14px calc(12px + var(--safe-bottom));
   }
   #navBottomBar.visible { display: flex; }
   .nav-circ-btn {
-    width: 50px; height: 50px; border-radius: 50%;
-    background: rgba(40,44,55,0.9); border: none;
+    width: 52px; height: 52px; border-radius: 50%;
+    background: rgba(40,44,55,0.85); border: none;
     color: #ccc; cursor: pointer;
     display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+    box-shadow: 0 2px 10px rgba(0,0,0,0.5);
     -webkit-tap-highlight-color: transparent;
   }
   .nav-circ-btn svg { width: 22px; height: 22px; }
-  .nav-circ-btn.stop-btn { background: rgba(180,40,40,0.9); color: #fff; }
+  .nav-circ-btn.stop-btn { background: rgba(180,40,40,0.85); color: #fff; }
 
   /* ── Nav chevron marker — NO transitions ── */
   .nav-chevron-marker { transition: none !important; }
@@ -209,10 +209,10 @@
 
   /* ── Route bar (TomTom-style) ── */
   #routeBar {
-    position: absolute; top: 0; bottom: 0;
+    position: absolute; top: calc(60px + var(--safe-top)); bottom: 0;
     right: 4px; width: 36px; z-index: 800;
     display: none; flex-direction: column; align-items: center;
-    padding: calc(6px + var(--safe-top)) 0 calc(6px + var(--safe-bottom));
+    padding: 6px 0 calc(6px + var(--safe-bottom));
   }
   #routeBar.visible { display: flex; }
   .rb-endpoint {
@@ -343,7 +343,7 @@
 
   /* ── Speed widget ── */
   #speedWidget {
-    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+    position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%);
     z-index: 800; display: none; align-items: center; gap: 10px;
   }
   #speedWidget.visible { display: flex; }
@@ -374,19 +374,17 @@
   .maplibregl-ctrl-logo { display: none !important; }
   .maplibregl-ctrl-bottom-left { z-index: 2 !important; }
 
-  /* ── ETA / nav info — top-right TomTom style ── */
+  /* ── ETA / nav info — above route bar, top-right ── */
   #navInfoBar {
-    position: absolute; top: calc(10px + var(--safe-top)); right: 50px; z-index: 1100;
-    background: rgba(20,25,40,0.85); display: none;
-    padding: 8px 14px; border-radius: 4px;
-    box-shadow: 0 2px 12px rgba(0,0,0,0.5);
-    flex-direction: column; align-items: flex-end; gap: 2px;
+    position: absolute; top: calc(6px + var(--safe-top)); right: 4px; z-index: 1100;
+    background: none; display: none;
+    flex-direction: column; align-items: flex-end; gap: 0;
   }
   #navInfoBar.visible { display: flex; }
-  .nav-info-item { text-align: right; display: flex; align-items: baseline; gap: 6px; }
-  .nav-info-val { font-size: 24px; font-weight: 900; color: #fff; }
-  .nav-info-lbl { font-size: 11px; color: rgba(255,255,255,0.5); }
-  .nav-info-eta .nav-info-val { color: #22c55e; }
+  .nav-info-item { text-align: right; display: flex; align-items: baseline; gap: 4px; }
+  .nav-info-val { font-size: 26px; font-weight: 900; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,0.7); }
+  .nav-info-lbl { font-size: 13px; font-weight: 700; color: rgba(255,255,255,0.6); text-shadow: 0 1px 4px rgba(0,0,0,0.7); }
+  .nav-info-eta .nav-info-val { color: #fff; }
 
   /* ── Lane guidance ── */
   #laneGuidance {
