@@ -246,7 +246,7 @@
 
   /* ── Next turn bubble ── */
   #turnBubble {
-    position: absolute; bottom: 20px; left: 10px; z-index: 1200;
+    position: absolute; bottom: 120px; left: 10px; z-index: 1200;
     background: var(--panel-bg); border-radius: 12px;
     padding: 10px 14px; max-width: 260px;
     display: none; box-shadow: 0 2px 12px rgba(0,0,0,0.4);
@@ -281,7 +281,7 @@
 
   /* ── Speed widget ── */
   #speedWidget {
-    position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+    position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%);
     z-index: 800; display: none; align-items: center; gap: 10px;
   }
   #speedWidget.visible { display: flex; }
@@ -300,13 +300,51 @@
     background: #fff; border: 3px solid #cc0000;
   }
   .speed-limit .speed-val { font-size: 20px; font-weight: 800; color: #000; line-height: 1; }
-  .speed-over .speed-current { border-color: #cc0000; }
+  .speed-over .speed-current { border-color: #cc0000; animation: speedFlash 0.6s ease-in-out infinite; }
   .speed-over .speed-current .speed-val { color: #cc0000; }
+  @keyframes speedFlash {
+    0%, 100% { background: var(--panel-bg); }
+    50% { background: rgba(204,0,0,0.25); }
+  }
   .maplibregl-ctrl-attrib { background: none !important; font-size: 0 !important; }
   .maplibregl-ctrl-attrib.maplibregl-compact { min-height: 14px !important; width: 14px !important; opacity: 0.25; }
   .maplibregl-ctrl-attrib-button { background-color: rgba(26,31,46,0.4) !important; background-size: 10px !important; }
   .maplibregl-ctrl-logo { display: none !important; }
   .maplibregl-ctrl-bottom-left { z-index: 2 !important; }
+
+  /* ── ETA / nav info bar ── */
+  #navInfoBar {
+    position: absolute; bottom: 0; left: 0; right: 0; z-index: 1100;
+    background: var(--panel-bg); display: none;
+    padding: 8px 14px calc(6px + var(--safe-bottom));
+    border-top: 1px solid var(--input-border);
+  }
+  #navInfoBar.visible { display: flex; justify-content: space-between; align-items: center; }
+  .nav-info-item { text-align: center; }
+  .nav-info-val { font-size: 18px; font-weight: 800; color: var(--panel-text); }
+  .nav-info-lbl { font-size: 10px; color: var(--muted); margin-top: 1px; }
+  .nav-info-eta .nav-info-val { color: var(--green); }
+
+  /* ── Lane guidance ── */
+  #laneGuidance {
+    position: absolute; bottom: 76px; left: 10px; z-index: 1200;
+    background: var(--panel-bg); border-radius: 10px;
+    padding: 6px 10px; display: none; gap: 4px;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.4);
+    border: 1px solid var(--input-border);
+    align-items: center;
+  }
+  #laneGuidance.visible { display: flex; }
+  .lane-arrow {
+    width: 28px; height: 28px; display: flex; align-items: center;
+    justify-content: center; border-radius: 6px;
+    background: var(--input-bg); border: 1px solid var(--input-border);
+  }
+  .lane-arrow.follow {
+    background: var(--accent); border-color: var(--accent);
+  }
+  .lane-arrow svg { width: 18px; height: 18px; }
+  .lane-arrow.follow svg { stroke: #fff; }
 
   @media (min-width: 600px) {
     #topPanel { max-width: 380px; border-radius: 0 0 12px 0; }
@@ -324,6 +362,9 @@
     .add-btn { padding: 4px 8px; font-size: 11px; }
     .go-btn { padding: 5px 14px; font-size: 12px; }
     #turnBubble { bottom: 8px; max-width: 200px; padding: 6px 10px; }
+    #laneGuidance { bottom: 56px; }
+    #navInfoBar { padding: 6px 14px calc(4px + var(--safe-bottom)); }
+    .nav-info-val { font-size: 15px; }
     #tbDist { font-size: 16px; }
     #tbInstr { font-size: 11px; }
     #poiPopup { bottom: 4px; left: 4px; right: 50px; padding: 6px 8px; }
@@ -382,6 +423,14 @@
     <div class="speed-unit">mph</div>
   </div>
 </div>
+
+<div id="navInfoBar">
+  <div class="nav-info-item"><div class="nav-info-val" id="navRemainDist">--</div><div class="nav-info-lbl">remaining</div></div>
+  <div class="nav-info-item nav-info-eta"><div class="nav-info-val" id="navETA">--:--</div><div class="nav-info-lbl">arrival</div></div>
+  <div class="nav-info-item"><div class="nav-info-val" id="navRemainTime">--</div><div class="nav-info-lbl">to go</div></div>
+</div>
+
+<div id="laneGuidance"></div>
 
 <div id="poiPopup">
   <div class="poi-header">
@@ -556,6 +605,11 @@ let currentLat = null, currentLng = null;
 let totalRouteLength = 0;
 let routePOIs = [];
 let speedLimits = []; // Array of {startIdx, endIdx, limit} along route
+let routeTotalSeconds = 0; // Total route duration from API
+let laneSections = []; // Lane guidance sections from TomTom
+let isNightMode = false; // Current night mode state
+let nightCheckTimer = null; // Timer for periodic night mode checks
+let cumulativeDist = []; // Precomputed cumulative distances along route
 
 // ── Speed display ──
 let lastKnownSpeedLimit = null; // Persist speed limit between gaps in data
@@ -992,6 +1046,11 @@ function moveMapNav(lat, lng) {
     }
   }
 
+  // Update ETA / remaining info
+  updateNavInfo();
+  // Update lane guidance
+  updateLaneGuidance();
+
   // Only move the map camera when user hasn't dragged away
   if (!userDragged) {
     currentNavZoom += (targetNavZoom - currentNavZoom) * 0.15;
@@ -1212,6 +1271,7 @@ function toggleNav() {
     document.getElementById('topPanel').classList.add('hidden');
     document.getElementById('summary').classList.remove('visible');
     document.getElementById('speedWidget').classList.add('visible');
+    document.getElementById('navInfoBar').classList.add('visible');
     is3D = true;
     document.getElementById('viewToggle').classList.add('active');
 
@@ -1245,6 +1305,8 @@ function toggleNav() {
     document.getElementById('topPanel').classList.add('collapsed');
     document.getElementById('turnBubble').classList.remove('visible');
     document.getElementById('speedWidget').classList.remove('visible');
+    document.getElementById('navInfoBar').classList.remove('visible');
+    document.getElementById('laneGuidance').classList.remove('visible');
     document.getElementById('summary').classList.add('visible');
     is3D = false;
     document.getElementById('viewToggle').classList.remove('active');
@@ -1396,6 +1458,9 @@ function clearRoute() {
   hasRoute = false;
   speedLimits = [];
   lastKnownSpeedLimit = null;
+  laneSections = [];
+  routeTotalSeconds = 0;
+  cumulativeDist = [];
 
   document.getElementById('summary').classList.remove('visible');
   document.getElementById('routeBar').classList.remove('visible');
@@ -1410,6 +1475,8 @@ function clearRoute() {
     document.getElementById('navBtn').classList.remove('active');
     document.getElementById('turnBubble').classList.remove('visible');
     document.getElementById('speedWidget').classList.remove('visible');
+    document.getElementById('navInfoBar').classList.remove('visible');
+    document.getElementById('laneGuidance').classList.remove('visible');
     removeNavMarker();
     userDragged = false;
     is3D = false;
@@ -1557,7 +1624,7 @@ function calcRoute() {
   url += '&traffic=true&travelMode=car&routeType=fastest';
   url += '&instructionsType=text&language=en-GB';
   url += '&routeRepresentation=polyline&maxAlternatives=1';
-  url += '&sectionType=speedLimit';
+  url += '&sectionType=speedLimit,lanes';
   if (avoids.length) url += '&avoid=' + avoids.join(',');
 
   fetch(url).then(r => r.json()).then(data => {
@@ -1627,6 +1694,24 @@ function calcRoute() {
 
     console.log('Speed limits extracted:', speedLimits.length, speedLimits);
 
+    // Extract lane guidance sections
+    laneSections = [];
+    if (ttRoute.sections) {
+      ttRoute.sections.forEach(sec => {
+        if (sec.sectionType === 'LANES' && sec.lanes) {
+          laneSections.push({
+            startIdx: sec.startPointIndex || 0,
+            endIdx: sec.endPointIndex || 0,
+            lanes: sec.lanes.map(l => ({
+              directions: l.directions || [],
+              follow: l.follow || false
+            }))
+          });
+        }
+      });
+    }
+    console.log('Lane sections extracted:', laneSections.length);
+
     drawRoute(route);
 
     // Show traffic delay if significant
@@ -1689,7 +1774,10 @@ function convertTTRoute(ttRoute) {
             findNearestIdx(legPoints, inst.point.latitude, inst.point.longitude) + 10
           )
         },
-        instruction: inst.message || inst.combinedMessage || ''
+        instruction: inst.message || inst.combinedMessage || '',
+        exitNumber: inst.exitNumber || '',
+        signpostText: inst.signpostText || '',
+        roundaboutExitNumber: inst.roundaboutExitNumber || 0
       });
     });
 
@@ -1838,6 +1926,17 @@ function drawRoute(route) {
   let totalSec = 0, totalM = 0;
   route.legs.forEach(l => { totalSec += l.duration; totalM += l.distance; });
   totalRouteLength = totalM;
+  routeTotalSeconds = totalSec;
+
+  // Precompute cumulative distances for ETA calculation
+  cumulativeDist = new Array(routeCoords.length);
+  cumulativeDist[0] = 0;
+  for (let i = 1; i < routeCoords.length; i++) {
+    cumulativeDist[i] = cumulativeDist[i-1] + haversine(
+      routeCoords[i-1][1], routeCoords[i-1][0],
+      routeCoords[i][1], routeCoords[i][0]
+    );
+  }
   document.getElementById('sTime').textContent = fmtDur(totalSec);
   document.getElementById('sDist').textContent = fmtDist(totalM);
 
@@ -1870,23 +1969,37 @@ function drawRoute(route) {
 }
 
 function buildInstruction(step) {
-  // Use TomTom's instruction text if available
-  if (step.instruction) return step.instruction;
+  let text = '';
 
-  const m = step.maneuver, road = step.name || step.ref || 'the road';
-  switch (m.type) {
-    case 'depart': return `Head ${bearingDir(m.bearing_after)} on ${road}`;
-    case 'arrive': return 'Arrive at your destination';
-    case 'turn': case 'end of road': return `Turn ${m.modifier || ''} onto ${road}`;
-    case 'fork': return `At the fork, keep ${m.modifier || 'ahead'} onto ${road}`;
-    case 'merge': return `Merge ${m.modifier || ''} onto ${road}`;
-    case 'on ramp': case 'off ramp': return `Take the ${m.modifier || ''} ramp onto ${road}`;
-    case 'roundabout': case 'rotary':
-      return `${m.exit ? 'Take exit ' + m.exit : 'Continue'} at the roundabout onto ${road}`;
-    case 'new name': case 'continue': return `Continue onto ${road}`;
-    default:
-      return `${m.modifier ? m.modifier.charAt(0).toUpperCase() + m.modifier.slice(1) : 'Continue'} onto ${road}`;
+  // Use TomTom's instruction text if available
+  if (step.instruction) {
+    text = step.instruction;
+  } else {
+    const m = step.maneuver, road = step.name || step.ref || 'the road';
+    switch (m.type) {
+      case 'depart': text = `Head ${bearingDir(m.bearing_after)} on ${road}`; break;
+      case 'arrive': text = 'Arrive at your destination'; break;
+      case 'turn': case 'end of road': text = `Turn ${m.modifier || ''} onto ${road}`; break;
+      case 'fork': text = `At the fork, keep ${m.modifier || 'ahead'} onto ${road}`; break;
+      case 'merge': text = `Merge ${m.modifier || ''} onto ${road}`; break;
+      case 'on ramp': case 'off ramp': text = `Take the ${m.modifier || ''} ramp onto ${road}`; break;
+      case 'roundabout': case 'rotary':
+        text = `${m.exit ? 'Take exit ' + m.exit : 'Continue'} at the roundabout onto ${road}`; break;
+      case 'new name': case 'continue': text = `Continue onto ${road}`; break;
+      default:
+        text = `${m.modifier ? m.modifier.charAt(0).toUpperCase() + m.modifier.slice(1) : 'Continue'} onto ${road}`;
+    }
   }
+
+  // Append motorway exit number if available
+  if (step.exitNumber) {
+    text += ` (J${step.exitNumber})`;
+  }
+  // Append signpost text if available and not already in the instruction
+  if (step.signpostText && !text.includes(step.signpostText)) {
+    text += ` → ${step.signpostText}`;
+  }
+  return text;
 }
 
 function bearingDir(b) {
@@ -1902,6 +2015,166 @@ function fmtDist(m) {
   const mi = m / 1609.34;
   if (mi >= 0.5) return `${mi.toFixed(1)} mi`;
   return `${Math.round(m * 1.094)} yds`;
+}
+
+// ── ETA / remaining info ──
+function updateNavInfo() {
+  if (!isNav || !routeCoords || !cumulativeDist.length) return;
+  const totalDist = cumulativeDist[cumulativeDist.length - 1];
+  const travelledDist = cumulativeDist[snappedIdx] || 0;
+  const remainDist = Math.max(0, totalDist - travelledDist);
+  const fraction = totalDist > 0 ? travelledDist / totalDist : 0;
+  const remainSec = Math.max(0, routeTotalSeconds * (1 - fraction));
+
+  // Update display
+  document.getElementById('navRemainDist').textContent = fmtDist(remainDist);
+  document.getElementById('navRemainTime').textContent = fmtDur(remainSec);
+
+  // ETA = now + remaining seconds
+  const eta = new Date(Date.now() + remainSec * 1000);
+  const h = eta.getHours(), m = eta.getMinutes();
+  document.getElementById('navETA').textContent =
+    `${h.toString().padStart(2,'0')}:${m.toString().padStart(2,'0')}`;
+}
+
+// ── Lane guidance display ──
+function updateLaneGuidance() {
+  if (!isNav || !laneSections.length) {
+    document.getElementById('laneGuidance').classList.remove('visible');
+    return;
+  }
+
+  // Find lane section near current position (within ~30 indices ahead)
+  let activeLanes = null;
+  for (const sec of laneSections) {
+    if (snappedIdx >= sec.startIdx - 30 && snappedIdx <= sec.endIdx) {
+      activeLanes = sec.lanes;
+      break;
+    }
+  }
+
+  const el = document.getElementById('laneGuidance');
+  if (!activeLanes || activeLanes.length === 0) {
+    el.classList.remove('visible');
+    return;
+  }
+
+  // Build lane arrows
+  el.innerHTML = activeLanes.map(lane => {
+    const isFollow = lane.follow;
+    const dir = (lane.directions && lane.directions[0]) || 'STRAIGHT';
+    const svg = laneArrowSvg(dir);
+    return `<div class="lane-arrow${isFollow ? ' follow' : ''}">${svg}</div>`;
+  }).join('');
+  el.classList.add('visible');
+}
+
+function laneArrowSvg(dir) {
+  const d = dir.toUpperCase();
+  // SVG arrows for different lane directions
+  if (d.includes('LEFT') && d.includes('SLIGHT'))
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 18L8 8M8 8v8M8 8h8"/></svg>';
+  if (d.includes('RIGHT') && d.includes('SLIGHT'))
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18l10-10M16 8v8M16 8H8"/></svg>';
+  if (d.includes('SHARP_LEFT') || d === 'LEFT')
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V8L5 8M5 8l4-4M5 8l4 4"/></svg>';
+  if (d.includes('SHARP_RIGHT') || d === 'RIGHT')
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V8l7 0M19 8l-4-4M19 8l-4 4"/></svg>';
+  if (d.includes('UTURN'))
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 20V10a5 5 0 0 1 10 0v1M19 8l-3 3M19 8l3 3"/></svg>';
+  // Default: STRAIGHT
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4M12 4l-5 5M12 4l5 5"/></svg>';
+}
+
+// ── Night mode — auto-switch map style based on sunset ──
+function getSunTimes(lat) {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), 0, 0);
+  const dayOfYear = Math.floor((now - start) / 86400000);
+  const declination = -23.45 * Math.cos(2 * Math.PI / 365 * (dayOfYear + 10));
+  const latRad = lat * Math.PI / 180;
+  const decRad = declination * Math.PI / 180;
+  const cosH = -Math.tan(latRad) * Math.tan(decRad);
+  // Clamp for polar regions
+  if (cosH > 1) return { sunrise: 12, sunset: 12 }; // No sunrise
+  if (cosH < -1) return { sunrise: 0, sunset: 24 }; // No sunset
+  const hourAngle = Math.acos(cosH) * 180 / Math.PI;
+  return {
+    sunrise: 12 - hourAngle / 15, // UTC hours
+    sunset: 12 + hourAngle / 15
+  };
+}
+
+function checkNightMode() {
+  // Use current GPS lat or default to Norfolk
+  const lat = currentLat || 52.63;
+  const sun = getSunTimes(lat);
+  const now = new Date();
+  // Get current time in UTC decimal hours
+  const utcHour = now.getUTCHours() + now.getUTCMinutes() / 60;
+  const shouldBeNight = utcHour < sun.sunrise || utcHour > sun.sunset;
+
+  if (shouldBeNight !== isNightMode) {
+    isNightMode = shouldBeNight;
+    const styleName = isNightMode ? 'basic_street-dark' : 'basic_street-light';
+    const styleUrl = `https://api.tomtom.com/maps/orbis/assets/styles/0.*/style.json?key=${ttMapKey}&apiVersion=1&map=${styleName}`;
+
+    // Store current map state
+    const center = map.getCenter();
+    const zoom = map.getZoom();
+    const pitch = map.getPitch();
+    const bearing = map.getBearing();
+
+    map.setStyle(styleUrl);
+
+    // Re-add sources/layers after style loads
+    map.once('style.load', () => {
+      // Restore camera
+      map.jumpTo({ center, zoom, pitch, bearing });
+
+      // Re-add traffic source
+      if (!map.getSource('tomtom-traffic')) {
+        map.addSource('tomtom-traffic', {
+          type: 'raster',
+          tiles: [
+            `https://a.api.tomtom.com/traffic/map/4/tile/flow/relative-delay/{z}/{x}/{y}.png?key=${ttMapKey}&tileSize=512&thickness=6`,
+            `https://b.api.tomtom.com/traffic/map/4/tile/flow/relative-delay/{z}/{x}/{y}.png?key=${ttMapKey}&tileSize=512&thickness=6`
+          ],
+          tileSize: 256
+        });
+      }
+      ensureTrafficLayer();
+
+      // Re-draw route if one exists
+      if (routeCoords && hasRoute) {
+        // Re-add route sources and layers
+        map.addSource('route-travelled', {
+          type: 'geojson',
+          data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [routeCoords[0], routeCoords[0]] } }
+        });
+        map.addSource('route', {
+          type: 'geojson',
+          data: { type: 'Feature', geometry: { type: 'LineString', coordinates: routeCoords } }
+        });
+        map.addLayer({
+          id: 'route-outline', type: 'line', source: 'route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-color': '#2563a8', 'line-width': 16, 'line-opacity': 0.4 }
+        });
+        map.addLayer({
+          id: 'route-line', type: 'line', source: 'route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-color': '#4a90d9', 'line-width': 12, 'line-opacity': 0.9 }
+        });
+        map.addLayer({
+          id: 'route-travelled-line', type: 'line', source: 'route-travelled',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-color': 'rgba(74,144,217,0.3)', 'line-width': 12, 'line-opacity': 1 }
+        });
+        ensureTrafficLayer();
+      }
+    });
+  }
 }
 
 function closeSummary() {
@@ -1920,6 +2193,10 @@ init();
 // Auto-set start to current location on every launch & always track GPS
 autoSetStartToGps();
 startGps();
+
+// Night mode: check on load and every 5 minutes
+checkNightMode();
+nightCheckTimer = setInterval(checkNightMode, 5 * 60 * 1000);
 
 // Handle shared content or URL parameters
 window.addEventListener('load', () => {
