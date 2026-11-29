@@ -519,17 +519,18 @@ map.on('click', () => {
 
 // ── Detect user map interaction during navigation ──
 // When user touches/drags the map during nav, stop auto-following and show Re-centre button
+let programmaticMove = false; // Flag to ignore easeTo-triggered events
+
 function onUserMapInteraction(e) {
-  if (!isNav) return;
-  // Ignore programmatic movements
-  if (e.originalEvent && (e.originalEvent.type === 'touchstart' || e.originalEvent.type === 'mousedown' || e.originalEvent.type === 'wheel')) {
-    userDragged = true;
-    document.getElementById('recentreBtn').classList.add('visible');
-  }
+  if (!isNav || programmaticMove) return;
+  userDragged = true;
+  document.getElementById('recentreBtn').classList.add('visible');
 }
-map.on('touchstart', onUserMapInteraction);
-map.on('mousedown', onUserMapInteraction);
-map.on('wheel', onUserMapInteraction);
+
+// Only listen on the actual DOM events (not MapLibre's internal ones)
+map.getCanvas().addEventListener('touchstart', onUserMapInteraction, { passive: true });
+map.getCanvas().addEventListener('mousedown', onUserMapInteraction);
+map.getCanvas().addEventListener('wheel', onUserMapInteraction, { passive: true });
 
 function recentreMap() {
   userDragged = false;
@@ -1016,6 +1017,7 @@ function moveMapNav(lat, lng) {
     const duration = Math.max(800, Math.min(2000, (now - lastEaseTime) * 1.2));
     lastEaseTime = now;
 
+    programmaticMove = true;
     map.easeTo({
       center: [lng, lat],
       bearing: currentBearing,
@@ -1026,6 +1028,8 @@ function moveMapNav(lat, lng) {
       essential: true,
       padding: { top: Math.round(window.innerHeight * 0.4), bottom: 0, left: 0, right: 0 }
     });
+    // Clear flag after a tick so canvas events from this easeTo are ignored
+    setTimeout(() => { programmaticMove = false; }, 50);
   }
 }
 
