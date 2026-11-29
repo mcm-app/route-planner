@@ -129,10 +129,10 @@
   #viewToggle { right: 54px; bottom: 16px; }
   #viewToggle.active { color: var(--accent); }
 
-  /* ── Nav bottom bar — TomTom style circular buttons ── */
+  /* ── Nav bottom bar — TomTom style, bottom-left ── */
   #navBottomBar {
-    position: absolute; bottom: 0; left: 0; right: 0; z-index: 1100;
-    display: none; gap: 12px; align-items: center; justify-content: center;
+    position: absolute; bottom: 0; left: 0; z-index: 1100;
+    display: none; gap: 12px; align-items: center;
     padding: 12px 14px calc(12px + var(--safe-bottom));
   }
   #navBottomBar.visible { display: flex; }
@@ -341,10 +341,11 @@
 
   .maplibregl-ctrl-bottom-left .maplibregl-ctrl-attrib { font-size: 9px !important; }
 
-  /* ── Speed widget ── */
+  /* ── Speed widget — bottom centre ── */
   #speedWidget {
-    position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%);
+    position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
     z-index: 800; display: none; align-items: center; gap: 10px;
+    padding-bottom: calc(14px + var(--safe-bottom));
   }
   #speedWidget.visible { display: flex; }
   .speed-circle {
@@ -368,11 +369,12 @@
     0%, 100% { background: var(--panel-bg); }
     50% { background: rgba(204,0,0,0.25); }
   }
-  .maplibregl-ctrl-attrib { background: none !important; font-size: 0 !important; }
-  .maplibregl-ctrl-attrib.maplibregl-compact { min-height: 14px !important; width: 14px !important; opacity: 0.25; }
-  .maplibregl-ctrl-attrib-button { background-color: rgba(26,31,46,0.4) !important; background-size: 10px !important; }
+  .maplibregl-ctrl-attrib { display: none !important; }
   .maplibregl-ctrl-logo { display: none !important; }
-  .maplibregl-ctrl-bottom-left { z-index: 2 !important; }
+  .maplibregl-ctrl-bottom-left { display: none !important; }
+  .maplibregl-ctrl-bottom-right { display: none !important; }
+  .maplibregl-ctrl-top-left { display: none !important; }
+  .maplibregl-ctrl-top-right { display: none !important; }
 
   /* ── ETA / nav info — above route bar, top-right ── */
   #navInfoBar {
