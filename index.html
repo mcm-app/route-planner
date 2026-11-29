@@ -341,9 +341,8 @@
 
 <!-- Re-centre button (appears when user drags map during nav) -->
 <button id="recentreBtn" onclick="recentreMap()">
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="12" cy="12" r="3"/>
-    <path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>
+  <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 3L4 20l8-4 8 4L12 3z"/>
   </svg>
 </button>
 
@@ -518,29 +517,19 @@ map.on('click', () => {
 });
 
 // ── Detect user map interaction during navigation ──
-// Use MapLibre's own drag/rotate/zoom events — these ONLY fire on real user gestures,
+// Use MapLibre's own drag event — ONLY fires on real user drag gestures,
 // never on programmatic easeTo/flyTo calls
+let recentreLock = false; // Prevent re-triggering right after re-centre
+
 map.on('dragstart', () => {
-  if (!isNav) return;
+  if (!isNav || recentreLock) return;
   userDragged = true;
   document.getElementById('recentreBtn').classList.add('visible');
-});
-map.on('rotatestart', () => {
-  if (!isNav) return;
-  userDragged = true;
-  document.getElementById('recentreBtn').classList.add('visible');
-});
-map.on('zoomstart', (e) => {
-  if (!isNav) return;
-  // Only trigger on user-initiated zooms (pinch), not programmatic ones
-  if (e.originalEvent) {
-    userDragged = true;
-    document.getElementById('recentreBtn').classList.add('visible');
-  }
 });
 
 function recentreMap() {
   userDragged = false;
+  recentreLock = true;
   document.getElementById('recentreBtn').classList.remove('visible');
   // Immediately re-centre on current position
   if (isNav && snappedLat !== null) {
@@ -548,6 +537,8 @@ function recentreMap() {
   } else if (currentLat !== null) {
     map.easeTo({ center: [currentLng, currentLat], duration: 500 });
   }
+  // Unlock after the easeTo animation has settled
+  setTimeout(() => { recentreLock = false; }, 1000);
 }
 
 // ── State ──
