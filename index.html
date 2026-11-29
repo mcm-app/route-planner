@@ -126,28 +126,24 @@
   }
   #viewToggle { right: 54px; bottom: 16px; }
   #viewToggle.active { color: var(--accent); border-color: var(--accent); }
-  #locateBtn { right: 104px; bottom: 16px; }
-  #locateBtn.on { color: var(--accent); border-color: var(--accent); }
-
-  /* Cancel route removed — map tap toggles summary */
 
   /* ── Nav chevron marker — NO transitions ── */
   .nav-chevron-marker { transition: none !important; }
   .nav-chevron-marker svg { filter: drop-shadow(0 2px 6px rgba(0,0,0,0.6)); }
 
-  /* ── Re-centre button (like TomTom) ── */
+  /* ── Re-centre button — always visible, replaces old locate button ── */
   #recentreBtn {
-    position: absolute; z-index: 900;
-    bottom: 90px; right: 10px;
-    width: 48px; height: 48px;
+    position: absolute; z-index: 500; right: 104px; bottom: 16px;
+    width: 44px; height: 44px;
     background: var(--panel-bg); border: 1px solid var(--input-border);
-    border-radius: 50%; cursor: pointer;
-    display: none; align-items: center; justify-content: center;
-    box-shadow: 0 2px 10px rgba(0,0,0,0.4);
-    color: var(--accent);
+    border-radius: 10px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+    color: var(--panel-text);
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
-  #recentreBtn.visible { display: flex; }
-  #recentreBtn svg { width: 24px; height: 24px; }
+  #recentreBtn svg { width: 20px; height: 20px; }
 
   /* ── Bottom summary ── */
   #summary {
@@ -339,10 +335,10 @@
 
 <div id="map"></div>
 
-<!-- Re-centre button (appears when user drags map during nav) -->
+<!-- Re-centre button — always visible, snaps map back to GPS position -->
 <button id="recentreBtn" onclick="recentreMap()">
-  <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-    <path d="M12 3L4 20l8-4 8 4L12 3z"/>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+    <circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>
   </svg>
 </button>
 
@@ -362,9 +358,6 @@
 </div>
 
 <button class="map-btn" id="viewToggle" onclick="toggle3D()">3D</button>
-<button class="map-btn" id="locateBtn" onclick="doLocate()">
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
-</button>
 <div id="routeBar">
   <div class="rb-endpoint rb-dest">B</div>
   <div class="rb-track" id="rbTrack">
@@ -519,25 +512,28 @@ map.on('click', () => {
 // ── Detect user map interaction during navigation ──
 // Use MapLibre's own drag event — ONLY fires on real user drag gestures,
 // never on programmatic easeTo/flyTo calls
-let recentreLock = false; // Prevent re-triggering right after re-centre
+let recentreLock = false;
 
 map.on('dragstart', () => {
-  if (!isNav || recentreLock) return;
-  userDragged = true;
-  document.getElementById('recentreBtn').classList.add('visible');
+  if (recentreLock) return;
+  if (isNav) userDragged = true;
 });
 
 function recentreMap() {
   userDragged = false;
   recentreLock = true;
-  document.getElementById('recentreBtn').classList.remove('visible');
-  // Immediately re-centre on current position
+  // During navigation — resume following
   if (isNav && snappedLat !== null) {
     moveMapNav(snappedLat, snappedLng);
+  } else if (isNav && currentLat !== null) {
+    moveMapNav(currentLat, currentLng);
   } else if (currentLat !== null) {
-    map.easeTo({ center: [currentLng, currentLat], duration: 500 });
+    // Not navigating — just fly to current location
+    map.flyTo({ center: [currentLng, currentLat], zoom: 15, duration: 1200 });
+  } else {
+    // No GPS fix yet — try to get one
+    startGps();
   }
-  // Unlock after the easeTo animation has settled
   setTimeout(() => { recentreLock = false; }, 1000);
 }
 
@@ -850,20 +846,10 @@ function updateRouteBarPosition(lat, lng) {
   document.getElementById('rbTravelled').style.height = pct + '%';
 }
 
-// ── GPS ──
-function doLocate() {
-  if (isLocating) {
-    if (gpsWatchId !== null) navigator.geolocation.clearWatch(gpsWatchId);
-    gpsWatchId = null;
-    isLocating = false;
-    document.getElementById('locateBtn').classList.remove('on');
-    return;
-  }
-  if (!navigator.geolocation) return;
-
+// ── GPS — always on, no toggle ──
+function startGps() {
+  if (isLocating || !navigator.geolocation) return;
   isLocating = true;
-  document.getElementById('locateBtn').classList.add('on');
-
   navigator.geolocation.getCurrentPosition(
     pos => {
       onGps(pos);
@@ -873,7 +859,6 @@ function doLocate() {
     },
     err => {
       isLocating = false;
-      document.getElementById('locateBtn').classList.remove('on');
       if (err.code === 3) {
         navigator.geolocation.getCurrentPosition(onGps, () => {},
           { enableHighAccuracy: false, maximumAge: 60000, timeout: 30000 });
@@ -1089,7 +1074,6 @@ function useMyLocation(stopId) {
       setStopToGps(stopId);
       if (!isLocating) {
         isLocating = true;
-        document.getElementById('locateBtn').classList.add('on');
         gpsWatchId = navigator.geolocation.watchPosition(onGps, () => {},
           { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
       }
@@ -1218,10 +1202,9 @@ function toggleNav() {
   const btn = document.getElementById('navBtn');
 
   if (isNav) {
-    if (!isLocating) doLocate();
+    if (!isLocating) startGps();
     requestWakeLock();
     userDragged = false;
-    document.getElementById('recentreBtn').classList.remove('visible');
     deadReckonTimer = setInterval(deadReckon, 1000);
     btn.textContent = '■ Stop';
     btn.classList.add('active');
@@ -1262,7 +1245,6 @@ function toggleNav() {
     document.getElementById('topPanel').classList.add('collapsed');
     document.getElementById('turnBubble').classList.remove('visible');
     document.getElementById('speedWidget').classList.remove('visible');
-    document.getElementById('recentreBtn').classList.remove('visible');
     document.getElementById('summary').classList.add('visible');
     is3D = false;
     document.getElementById('viewToggle').classList.remove('active');
@@ -1428,7 +1410,6 @@ function clearRoute() {
     document.getElementById('navBtn').classList.remove('active');
     document.getElementById('turnBubble').classList.remove('visible');
     document.getElementById('speedWidget').classList.remove('visible');
-    document.getElementById('recentreBtn').classList.remove('visible');
     removeNavMarker();
     userDragged = false;
     is3D = false;
@@ -1936,8 +1917,9 @@ function toggleDir() {
 
 init();
 
-// Auto-set start to current location on every launch
+// Auto-set start to current location on every launch & always track GPS
 autoSetStartToGps();
+startGps();
 
 // Handle shared content or URL parameters
 window.addEventListener('load', () => {
@@ -2041,7 +2023,6 @@ function autoSetStartToGps() {
         // Start tracking
         if (!isLocating) {
           isLocating = true;
-          document.getElementById('locateBtn').classList.add('on');
           gpsWatchId = navigator.geolocation.watchPosition(onGps, () => {},
             { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
         }
