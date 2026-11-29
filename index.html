@@ -518,30 +518,30 @@ map.on('click', () => {
 });
 
 // ── Detect user map interaction during navigation ──
-// When user touches/drags the map during nav, stop auto-following and show Re-centre button
-let recentreCooldown = 0; // Timestamp — ignore interactions until this time
-
-function onUserMapInteraction(e) {
+// Use MapLibre's own drag/rotate/zoom events — these ONLY fire on real user gestures,
+// never on programmatic easeTo/flyTo calls
+map.on('dragstart', () => {
   if (!isNav) return;
-  if (Date.now() < recentreCooldown) return; // Ignore events shortly after re-centring
   userDragged = true;
   document.getElementById('recentreBtn').classList.add('visible');
-}
-
-// Listen on the map's canvas for real user touches
-map.getCanvas().addEventListener('touchstart', onUserMapInteraction, { passive: true });
-map.getCanvas().addEventListener('mousedown', onUserMapInteraction);
-map.getCanvas().addEventListener('wheel', onUserMapInteraction, { passive: true });
-
-// Stop the re-centre button from passing events through to the canvas
-document.getElementById('recentreBtn').addEventListener('touchstart', e => e.stopPropagation(), { passive: false });
-document.getElementById('recentreBtn').addEventListener('mousedown', e => e.stopPropagation());
+});
+map.on('rotatestart', () => {
+  if (!isNav) return;
+  userDragged = true;
+  document.getElementById('recentreBtn').classList.add('visible');
+});
+map.on('zoomstart', (e) => {
+  if (!isNav) return;
+  // Only trigger on user-initiated zooms (pinch), not programmatic ones
+  if (e.originalEvent) {
+    userDragged = true;
+    document.getElementById('recentreBtn').classList.add('visible');
+  }
+});
 
 function recentreMap() {
   userDragged = false;
   document.getElementById('recentreBtn').classList.remove('visible');
-  // Block interaction detection for 500ms so synthetic events don't re-trigger it
-  recentreCooldown = Date.now() + 500;
   // Immediately re-centre on current position
   if (isNav && snappedLat !== null) {
     moveMapNav(snappedLat, snappedLng);
