@@ -1732,7 +1732,7 @@ function calcRoute() {
   url += '&traffic=true&travelMode=car&routeType=fastest';
   url += '&instructionsType=text&language=en-GB';
   url += '&routeRepresentation=polyline&maxAlternatives=1';
-  url += '&sectionType=speedLimit,lanes';
+  url += '&sectionType=speedLimit&sectionType=lanes';
   if (avoids.length) url += '&avoid=' + avoids.join(',');
 
   fetch(url).then(r => r.json()).then(data => {
