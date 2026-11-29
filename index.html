@@ -131,18 +131,23 @@
 
   /* Cancel route removed — map tap toggles summary */
 
-  /* ── User triangle — FIXED on screen ── */
-  #userArrow {
-    position: absolute;
-    left: 50%; top: 70%;
-    transform: translateX(-50%);
-    z-index: 900;
-    display: none;
-    pointer-events: none;
-    filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5));
+  /* ── Nav chevron marker — NO transitions ── */
+  .nav-chevron-marker { transition: none !important; }
+  .nav-chevron-marker svg { filter: drop-shadow(0 2px 6px rgba(0,0,0,0.6)); }
+
+  /* ── Re-centre button (like TomTom) ── */
+  #recentreBtn {
+    position: absolute; z-index: 900;
+    bottom: 90px; right: 10px;
+    width: 48px; height: 48px;
+    background: var(--panel-bg); border: 1px solid var(--input-border);
+    border-radius: 50%; cursor: pointer;
+    display: none; align-items: center; justify-content: center;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.4);
+    color: var(--accent);
   }
-  #userArrow.visible { display: block; }
-  .maplibregl-marker { transition: transform 0.8s linear !important; }
+  #recentreBtn.visible { display: flex; }
+  #recentreBtn svg { width: 24px; height: 24px; }
 
   /* ── Bottom summary ── */
   #summary {
@@ -334,11 +339,13 @@
 
 <div id="map"></div>
 
-<div id="userArrow">
-  <svg width="36" height="36" viewBox="0 0 30 30" xmlns="http://www.w3.org/2000/svg">
-    <path d="M15 2 L26 26 L15 20 L4 26 Z" fill="#4a90d9" stroke="white" stroke-width="2.5" stroke-linejoin="round"/>
+<!-- Re-centre button (appears when user drags map during nav) -->
+<button id="recentreBtn" onclick="recentreMap()">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="3"/>
+    <path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>
   </svg>
-</div>
+</button>
 
 <div id="topPanel">
   <div id="stopsBox"></div>
@@ -510,6 +517,31 @@ map.on('click', () => {
   document.getElementById('summary').classList.toggle('visible');
 });
 
+// ── Detect user map interaction during navigation ──
+// When user touches/drags the map during nav, stop auto-following and show Re-centre button
+function onUserMapInteraction(e) {
+  if (!isNav) return;
+  // Ignore programmatic movements
+  if (e.originalEvent && (e.originalEvent.type === 'touchstart' || e.originalEvent.type === 'mousedown' || e.originalEvent.type === 'wheel')) {
+    userDragged = true;
+    document.getElementById('recentreBtn').classList.add('visible');
+  }
+}
+map.on('touchstart', onUserMapInteraction);
+map.on('mousedown', onUserMapInteraction);
+map.on('wheel', onUserMapInteraction);
+
+function recentreMap() {
+  userDragged = false;
+  document.getElementById('recentreBtn').classList.remove('visible');
+  // Immediately re-centre on current position
+  if (isNav && snappedLat !== null) {
+    moveMapNav(snappedLat, snappedLng);
+  } else if (currentLat !== null) {
+    map.easeTo({ center: [currentLng, currentLat], duration: 500 });
+  }
+}
+
 // ── State ──
 let stops = [], uid = 0, timers = {};
 let routeCoords = null;
@@ -521,6 +553,8 @@ let currentBearing = 0;
 let hasRoute = false;
 let userMarker = null;
 let userMarkerEl = null;
+let navMarker = null;    // Geo-positioned chevron for nav mode
+let userDragged = false; // True when user has dragged map during nav
 let gpsWatchId = null;
 let isLocating = false;
 let currentLat = null, currentLng = null;
@@ -529,6 +563,8 @@ let routePOIs = [];
 let speedLimits = []; // Array of {startIdx, endIdx, limit} along route
 
 // ── Speed display ──
+let lastKnownSpeedLimit = null; // Persist speed limit between gaps in data
+
 function updateSpeedDisplay() {
   if (!isNav) return;
   const mph = Math.round(currentSpeedKmh * 0.621371);
@@ -539,8 +575,25 @@ function updateSpeedDisplay() {
   for (const sl of speedLimits) {
     if (snappedIdx >= sl.startIdx && snappedIdx <= sl.endIdx) {
       limitMph = Math.round(sl.limit * 0.621371);
+      lastKnownSpeedLimit = limitMph;
       break;
     }
+  }
+
+  // If no exact match, use the nearest previous speed limit section
+  if (limitMph === null) {
+    for (let i = speedLimits.length - 1; i >= 0; i--) {
+      if (snappedIdx >= speedLimits[i].startIdx) {
+        limitMph = Math.round(speedLimits[i].limit * 0.621371);
+        lastKnownSpeedLimit = limitMph;
+        break;
+      }
+    }
+  }
+
+  // Final fallback: use last known speed limit
+  if (limitMph === null && lastKnownSpeedLimit !== null) {
+    limitMph = lastKnownSpeedLimit;
   }
 
   const limitEl = document.getElementById('speedLimitVal');
@@ -918,6 +971,12 @@ function snapToRoute(lat, lng) {
 }
 
 function moveMapNav(lat, lng) {
+  // Always update the nav chevron marker position instantly — it's geo-positioned
+  if (navMarker) {
+    navMarker.setLngLat([lng, lat]);
+    navMarker.setRotation(currentBearing);
+  }
+
   targetNavZoom = NAV_ZOOM_DEFAULT;
   if (routeSteps.length) {
     let upcoming = null, upDist = Infinity;
@@ -949,27 +1008,31 @@ function moveMapNav(lat, lng) {
     }
   }
 
-  currentNavZoom += (targetNavZoom - currentNavZoom) * 0.15;
+  // Only move the map camera when user hasn't dragged away
+  if (!userDragged) {
+    currentNavZoom += (targetNavZoom - currentNavZoom) * 0.15;
 
-  const now = Date.now();
-  const duration = Math.max(800, Math.min(2000, (now - lastEaseTime) * 1.2));
-  lastEaseTime = now;
+    const now = Date.now();
+    const duration = Math.max(800, Math.min(2000, (now - lastEaseTime) * 1.2));
+    lastEaseTime = now;
 
-  map.easeTo({
-    center: [lng, lat],
-    bearing: currentBearing,
-    pitch: 60,
-    zoom: currentNavZoom,
-    duration: duration,
-    easing: t => t,
-    essential: true,
-    padding: { top: Math.round(window.innerHeight * 0.4), bottom: 0, left: 0, right: 0 }
-  });
+    map.easeTo({
+      center: [lng, lat],
+      bearing: currentBearing,
+      pitch: 60,
+      zoom: currentNavZoom,
+      duration: duration,
+      easing: t => t,
+      essential: true,
+      padding: { top: Math.round(window.innerHeight * 0.4), bottom: 0, left: 0, right: 0 }
+    });
+  }
 }
 
 function showUserDot(lat, lng) {
   if (!userMarker) {
     const el = document.createElement('div');
+    el.className = 'nav-chevron-marker'; // Reuse no-transition class
     el.style.cssText = 'width:18px;height:18px;background:#4a90d9;border:3px solid #fff;border-radius:50%;box-shadow:0 0 6px rgba(74,144,217,0.5);';
     userMarker = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map);
   } else {
@@ -1126,6 +1189,31 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && isNav) requestWakeLock();
 });
 
+function createNavMarker(lng, lat) {
+  // Create a TomTom-style dark chevron/arrow as a geo-positioned MapLibre marker
+  const el = document.createElement('div');
+  el.className = 'nav-chevron-marker';
+  el.innerHTML = `<svg width="40" height="40" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="chevGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#5BA0E8"/>
+        <stop offset="100%" stop-color="#2563a8"/>
+      </linearGradient>
+    </defs>
+    <polygon points="20,4 34,32 20,24 6,32" fill="url(#chevGrad)" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/>
+  </svg>`;
+  navMarker = new maplibregl.Marker({
+    element: el,
+    anchor: 'center',
+    rotationAlignment: 'map',
+    pitchAlignment: 'map'
+  }).setLngLat([lng, lat]).setRotation(currentBearing).addTo(map);
+}
+
+function removeNavMarker() {
+  if (navMarker) { navMarker.remove(); navMarker = null; }
+}
+
 function toggleNav() {
   isNav = !isNav;
   const btn = document.getElementById('navBtn');
@@ -1133,18 +1221,19 @@ function toggleNav() {
   if (isNav) {
     if (!isLocating) doLocate();
     requestWakeLock();
+    userDragged = false;
+    document.getElementById('recentreBtn').classList.remove('visible');
     deadReckonTimer = setInterval(deadReckon, 1000);
     btn.textContent = '■ Stop';
     btn.classList.add('active');
     document.getElementById('topPanel').classList.remove('collapsed');
     document.getElementById('topPanel').classList.add('hidden');
     document.getElementById('summary').classList.remove('visible');
-    document.getElementById('userArrow').classList.add('visible');
     document.getElementById('speedWidget').classList.add('visible');
     is3D = true;
     document.getElementById('viewToggle').classList.add('active');
 
-    // Hide blue dot marker if showing
+    // Hide blue dot marker, create nav chevron
     if (userMarker) { userMarker.remove(); userMarker = null; }
 
     // Centre on current position or route start
@@ -1153,6 +1242,9 @@ function toggleNav() {
     else if (stops.length && stops[0].lat) { startLng = stops[0].lng; startLat = stops[0].lat; }
     else if (routeCoords && routeCoords.length) { startLng = routeCoords[0][0]; startLat = routeCoords[0][1]; }
     else { startLng = map.getCenter().lng; startLat = map.getCenter().lat; }
+
+    // Create the geo-positioned navigation chevron
+    createNavMarker(startLng, startLat);
 
     lastEaseTime = Date.now();
     map.easeTo({
@@ -1164,17 +1256,23 @@ function toggleNav() {
   } else {
     releaseWakeLock();
     clearInterval(deadReckonTimer);
+    userDragged = false;
     btn.textContent = '▶ Drive';
     btn.classList.remove('active');
     document.getElementById('topPanel').classList.remove('hidden');
     document.getElementById('topPanel').classList.add('collapsed');
     document.getElementById('turnBubble').classList.remove('visible');
-    document.getElementById('userArrow').classList.remove('visible');
     document.getElementById('speedWidget').classList.remove('visible');
+    document.getElementById('recentreBtn').classList.remove('visible');
     document.getElementById('summary').classList.add('visible');
     is3D = false;
     document.getElementById('viewToggle').classList.remove('active');
     map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+
+    // Remove nav chevron, restore blue dot
+    removeNavMarker();
+    if (currentLat !== null) showUserDot(currentLat, currentLng);
+
     if (routeCoords && routeCoords.length) {
       const bounds = routeCoords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(routeCoords[0], routeCoords[0]));
       map.easeTo({ pitch: 0, bearing: 0, duration: 500 });
@@ -1315,6 +1413,8 @@ function clearRoute() {
   routePOIs = [];
   totalRouteLength = 0;
   hasRoute = false;
+  speedLimits = [];
+  lastKnownSpeedLimit = null;
 
   document.getElementById('summary').classList.remove('visible');
   document.getElementById('routeBar').classList.remove('visible');
@@ -1328,8 +1428,10 @@ function clearRoute() {
     document.getElementById('navBtn').textContent = '▶ Drive';
     document.getElementById('navBtn').classList.remove('active');
     document.getElementById('turnBubble').classList.remove('visible');
-    document.getElementById('userArrow').classList.remove('visible');
     document.getElementById('speedWidget').classList.remove('visible');
+    document.getElementById('recentreBtn').classList.remove('visible');
+    removeNavMarker();
+    userDragged = false;
     is3D = false;
     map.easeTo({ pitch: 0, bearing: 0, duration: 500 });
   }
@@ -1500,18 +1602,34 @@ function calcRoute() {
     // Extract speed limits from sections
     speedLimits = [];
     if (ttRoute.sections) {
-      let pointOffset = 0;
       ttRoute.sections.forEach(sec => {
-        if (sec.sectionType === 'SPEED_LIMIT' && sec.maxSpeedLimitInKmh) {
-          speedLimits.push({
-            startIdx: sec.startPointIndex || 0,
-            endIdx: sec.endPointIndex || 0,
-            limit: sec.maxSpeedLimitInKmh
-          });
+        if (sec.sectionType === 'SPEED_LIMIT') {
+          // TomTom uses maxSpeedLimitInKmh or speedLimitInKmh
+          const limit = sec.maxSpeedLimitInKmh || sec.speedLimitInKmh;
+          if (limit && limit > 0) {
+            speedLimits.push({
+              startIdx: sec.startPointIndex != null ? sec.startPointIndex : 0,
+              endIdx: sec.endPointIndex != null ? sec.endPointIndex : 0,
+              limit: limit
+            });
+          }
         }
       });
     }
-    // If no speed limit sections, try to extract from legs
+    // Sort by startIdx for reliable lookup
+    speedLimits.sort((a, b) => a.startIdx - b.startIdx);
+
+    // If no speed limit sections, try to extract from guidance instructions
+    if (speedLimits.length === 0 && ttRoute.guidance && ttRoute.guidance.instructionGroups) {
+      // Some TomTom responses include speed info in guidance
+      ttRoute.guidance.instructionGroups.forEach(group => {
+        if (group.firstInstructionIndex != null && group.lastInstructionIndex != null) {
+          // Check instructions for speed data
+        }
+      });
+    }
+
+    // Fallback: try to extract from legs
     if (speedLimits.length === 0 && ttRoute.legs) {
       let idx = 0;
       ttRoute.legs.forEach(leg => {
@@ -1526,6 +1644,8 @@ function calcRoute() {
         idx += legLen;
       });
     }
+
+    console.log('Speed limits extracted:', speedLimits.length, speedLimits);
 
     drawRoute(route);
 
