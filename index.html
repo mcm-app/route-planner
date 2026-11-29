@@ -244,17 +244,57 @@
     text-align: center; flex-shrink: 0;
   }
 
-  /* ── Next turn bubble ── */
-  #turnBubble {
-    position: absolute; bottom: 120px; left: 10px; z-index: 1200;
-    background: var(--panel-bg); border-radius: 12px;
-    padding: 10px 14px; max-width: 260px;
-    display: none; box-shadow: 0 2px 12px rgba(0,0,0,0.4);
-    border: 1px solid var(--input-border);
+  /* ── Turn popup — TomTom style ── */
+  #turnPopup {
+    position: absolute; top: calc(10px + var(--safe-top)); left: 10px; z-index: 1200;
+    display: none; gap: 6px; align-items: flex-start;
   }
-  #turnBubble.visible { display: block; }
-  #tbDist { font-size: 20px; font-weight: 800; color: var(--route-green); }
-  #tbInstr { font-size: 13px; color: var(--panel-text); margin-top: 3px; line-height: 1.35; }
+  #turnPopup.visible { display: flex; }
+  .turn-card {
+    background: var(--panel-bg); border-radius: 14px;
+    box-shadow: 0 2px 16px rgba(0,0,0,0.5);
+    border: 1px solid var(--input-border); overflow: hidden;
+  }
+  /* Main turn card */
+  .turn-main {
+    width: 220px;
+  }
+  .turn-icon-bar {
+    background: var(--accent); padding: 10px 14px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .turn-icon-bar svg { width: 40px; height: 40px; flex-shrink: 0; }
+  .turn-dist {
+    font-size: 26px; font-weight: 900; color: #fff; line-height: 1;
+  }
+  .turn-dist-unit { font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.8); }
+  .turn-instr {
+    padding: 8px 12px; font-size: 13px; color: var(--panel-text);
+    line-height: 1.35; white-space: normal;
+  }
+  /* Then card — smaller */
+  .turn-then {
+    width: 56px;
+  }
+  .turn-then-label {
+    background: var(--input-bg); padding: 3px 0;
+    text-align: center; font-size: 9px; font-weight: 700;
+    color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px;
+  }
+  .turn-then-icon {
+    padding: 6px; display: flex; align-items: center; justify-content: center;
+    background: var(--panel-bg);
+  }
+  .turn-then-icon svg { width: 32px; height: 32px; }
+  .turn-then-dist {
+    text-align: center; font-size: 10px; font-weight: 700;
+    color: var(--muted); padding: 2px 4px 6px; background: var(--panel-bg);
+  }
+  /* Roundabout diagram */
+  .roundabout-svg { position: relative; }
+
+  /* Legacy turn bubble — now hidden, replaced by turn popup */
+  #turnBubble { display: none !important; }
 
   /* ── POI popup ── */
   #poiPopup {
@@ -362,6 +402,13 @@
     .add-btn { padding: 4px 8px; font-size: 11px; }
     .go-btn { padding: 5px 14px; font-size: 12px; }
     #turnBubble { bottom: 8px; max-width: 200px; padding: 6px 10px; }
+    .turn-main { width: 180px; }
+    .turn-icon-bar { padding: 6px 10px; }
+    .turn-icon-bar svg { width: 30px; height: 30px; }
+    .turn-dist { font-size: 20px; }
+    .turn-instr { padding: 5px 8px; font-size: 11px; }
+    .turn-then { width: 44px; }
+    .turn-then-icon svg { width: 24px; height: 24px; }
     #laneGuidance { bottom: 56px; }
     #navInfoBar { padding: 6px 14px calc(4px + var(--safe-bottom)); }
     .nav-info-val { font-size: 15px; }
@@ -412,6 +459,24 @@
 <div id="turnBubble">
   <div id="tbDist"></div>
   <div id="tbInstr"></div>
+</div>
+
+<div id="turnPopup">
+  <div class="turn-card turn-main" id="turnMain">
+    <div class="turn-icon-bar" id="turnIconBar">
+      <div id="turnIcon"></div>
+      <div>
+        <div class="turn-dist" id="turnDist">--</div>
+        <div class="turn-dist-unit" id="turnDistUnit"></div>
+      </div>
+    </div>
+    <div class="turn-instr" id="turnInstr"></div>
+  </div>
+  <div class="turn-card turn-then" id="turnThen" style="display:none">
+    <div class="turn-then-label">then</div>
+    <div class="turn-then-icon" id="turnThenIcon"></div>
+    <div class="turn-then-dist" id="turnThenDist"></div>
+  </div>
 </div>
 
 <div id="speedWidget">
@@ -1017,32 +1082,73 @@ function moveMapNav(lat, lng) {
 
   targetNavZoom = NAV_ZOOM_DEFAULT;
   if (routeSteps.length) {
-    let upcoming = null, upDist = Infinity;
+    // Find all upcoming steps sorted by distance
+    const upcomingSteps = [];
     for (let i = 0; i < routeSteps.length; i++) {
       const s = routeSteps[i];
       if (!s.maneuver || !s.maneuver.location) continue;
+      if (s.maneuver.type === 'depart') continue;
       let stepIdx = 0, stepBest = Infinity;
-      for (let j = snappedIdx; j < Math.min(routeCoords.length, snappedIdx + 200); j++) {
+      for (let j = snappedIdx; j < Math.min(routeCoords.length, snappedIdx + 300); j++) {
         const dd = Math.abs(routeCoords[j][1] - s.maneuver.location[1]) + Math.abs(routeCoords[j][0] - s.maneuver.location[0]);
         if (dd < stepBest) { stepBest = dd; stepIdx = j; }
       }
       if (stepIdx <= snappedIdx + 3) continue;
       const d = haversine(lat, lng, s.maneuver.location[1], s.maneuver.location[0]);
-      if (d < upDist) { upDist = d; upcoming = s; }
+      upcomingSteps.push({ step: s, dist: d, idx: i });
     }
+    upcomingSteps.sort((a, b) => a.dist - b.dist);
 
-    if (upcoming && TURN_TYPES.has(upcoming.maneuver.type) && upDist < ZOOM_START_DIST && upDist > 10) {
-      const t = Math.max(0, Math.min(1, 1 - (upDist - ZOOM_MAX_DIST) / (ZOOM_START_DIST - ZOOM_MAX_DIST)));
+    const upcoming = upcomingSteps.length > 0 ? upcomingSteps[0] : null;
+
+    if (upcoming && TURN_TYPES.has(upcoming.step.maneuver.type) && upcoming.dist < ZOOM_START_DIST && upcoming.dist > 10) {
+      const t = Math.max(0, Math.min(1, 1 - (upcoming.dist - ZOOM_MAX_DIST) / (ZOOM_START_DIST - ZOOM_MAX_DIST)));
       targetNavZoom = NAV_ZOOM_DEFAULT + (NAV_ZOOM_CLOSE - NAV_ZOOM_DEFAULT) * t;
-      showTurnHighlight(upcoming);
+      showTurnHighlight(upcoming.step);
     } else {
       hideTurnHighlight();
     }
 
-    if (upcoming) {
-      document.getElementById('tbDist').textContent = fmtDist(upDist);
-      document.getElementById('tbInstr').textContent = buildInstruction(upcoming);
-      document.getElementById('turnBubble').classList.add('visible');
+    if (upcoming && upcoming.dist < 2000) {
+      // Show the main turn popup
+      const s = upcoming.step;
+      const d = fmtTurnDist(upcoming.dist);
+      document.getElementById('turnDist').textContent = d.val;
+      document.getElementById('turnDistUnit').textContent = d.unit;
+      document.getElementById('turnIcon').innerHTML = turnIconSvg(
+        s.maneuver.type, s.maneuver.modifier, s.roundaboutExitNumber
+      );
+      document.getElementById('turnInstr').textContent = buildInstruction(s);
+
+      // Colour the icon bar: blue normally, green when < 100m
+      const bar = document.getElementById('turnIconBar');
+      bar.style.background = upcoming.dist < 100 ? 'var(--green)' : 'var(--accent)';
+
+      document.getElementById('turnPopup').classList.add('visible');
+
+      // Check for a "then" turn — the next turn within 300m of the first turn
+      const thenEl = document.getElementById('turnThen');
+      if (upcomingSteps.length > 1) {
+        const next = upcomingSteps[1];
+        const distBetween = haversine(
+          s.maneuver.location[1], s.maneuver.location[0],
+          next.step.maneuver.location[1], next.step.maneuver.location[0]
+        );
+        if (distBetween < 300 && next.step.maneuver.type !== 'arrive') {
+          document.getElementById('turnThenIcon').innerHTML = turnIconSvg(
+            next.step.maneuver.type, next.step.maneuver.modifier, next.step.roundaboutExitNumber
+          );
+          const td = fmtTurnDist(distBetween);
+          document.getElementById('turnThenDist').textContent = td.val + ' ' + td.unit;
+          thenEl.style.display = '';
+        } else {
+          thenEl.style.display = 'none';
+        }
+      } else {
+        thenEl.style.display = 'none';
+      }
+    } else {
+      document.getElementById('turnPopup').classList.remove('visible');
     }
   }
 
@@ -1304,6 +1410,7 @@ function toggleNav() {
     document.getElementById('topPanel').classList.remove('hidden');
     document.getElementById('topPanel').classList.add('collapsed');
     document.getElementById('turnBubble').classList.remove('visible');
+    document.getElementById('turnPopup').classList.remove('visible');
     document.getElementById('speedWidget').classList.remove('visible');
     document.getElementById('navInfoBar').classList.remove('visible');
     document.getElementById('laneGuidance').classList.remove('visible');
@@ -1474,6 +1581,7 @@ function clearRoute() {
     document.getElementById('navBtn').textContent = '▶ Drive';
     document.getElementById('navBtn').classList.remove('active');
     document.getElementById('turnBubble').classList.remove('visible');
+    document.getElementById('turnPopup').classList.remove('visible');
     document.getElementById('speedWidget').classList.remove('visible');
     document.getElementById('navInfoBar').classList.remove('visible');
     document.getElementById('laneGuidance').classList.remove('visible');
@@ -2015,6 +2123,130 @@ function fmtDist(m) {
   const mi = m / 1609.34;
   if (mi >= 0.5) return `${mi.toFixed(1)} mi`;
   return `${Math.round(m * 1.094)} yds`;
+}
+
+// ── Turn icon SVGs — TomTom style ──
+function turnIconSvg(maneuverType, modifier, exitNum) {
+  const mod = (modifier || '').toLowerCase();
+  const type = (maneuverType || '').toLowerCase();
+
+  // Roundabout — draw a circle with exit arrow
+  if (type === 'roundabout' || type === 'rotary') {
+    return roundaboutSvg(exitNum || 0);
+  }
+
+  // Turn arrows
+  if (mod.includes('sharp_left') || mod.includes('sharp left'))
+    return arrowSvg('M24 38V14L8 22', 'Sharp left');
+  if (mod.includes('sharp_right') || mod.includes('sharp right'))
+    return arrowSvg('M24 38V14L40 22', 'Sharp right');
+  if (mod.includes('slight_left') || (mod.includes('left') && mod.includes('slight')) || mod.includes('bear_left'))
+    return arrowSvg('M28 38V20L12 8', 'Slight left');
+  if (mod.includes('slight_right') || (mod.includes('right') && mod.includes('slight')) || mod.includes('bear_right'))
+    return arrowSvg('M20 38V20L36 8', 'Slight right');
+  if (mod.includes('left') || (type === 'turn' && mod.includes('left')))
+    return arrowSvg('M30 38V22H10L18 14M10 22L18 30', 'Turn left');
+  if (mod.includes('right') || (type === 'turn' && mod.includes('right')))
+    return arrowSvg('M18 38V22H38L30 14M38 22L30 30', 'Turn right');
+  if (mod.includes('uturn'))
+    return arrowSvg('M18 38V20A10 10 0 0 1 38 20V26L44 20M38 26L32 20', 'U-turn');
+
+  // Fork / keep
+  if (type === 'fork') {
+    if (mod.includes('left'))
+      return arrowSvg('M24 38V20L10 6M24 20L34 10', 'Keep left');
+    if (mod.includes('right'))
+      return arrowSvg('M24 38V20L38 6M24 20L14 10', 'Keep right');
+    return arrowSvg('M24 38V20L10 6M24 20L38 6', 'Fork');
+  }
+
+  // Ramp
+  if (type === 'off ramp' || type === 'on ramp') {
+    if (mod.includes('left'))
+      return arrowSvg('M28 38V18L12 8', 'Exit left');
+    return arrowSvg('M20 38V18L36 8', 'Exit right');
+  }
+
+  // Merge
+  if (type === 'merge')
+    return arrowSvg('M24 38V8L24 8M16 16L24 8L32 16', 'Merge');
+
+  // Arrive
+  if (type === 'arrive')
+    return `<svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="24" cy="20" r="8" stroke="#fff" stroke-width="3" fill="none"/>
+      <circle cx="24" cy="20" r="3" fill="#fff"/>
+      <line x1="24" y1="28" x2="24" y2="40" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+    </svg>`;
+
+  // Default: straight ahead
+  return arrowSvg('M24 38V8M16 16L24 8L32 16', 'Continue');
+}
+
+function arrowSvg(pathD) {
+  return `<svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="${pathD}" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </svg>`;
+}
+
+function roundaboutSvg(exitNum) {
+  // Draw a roundabout circle with entry from bottom, exit highlighted
+  // Exit positions: 1=first exit (left/9 o'clock area), 2=straight (12), 3=right (3 o'clock), etc.
+  const cx = 24, cy = 22, r = 11;
+  // Entry point at bottom (6 o'clock)
+  const entryAngle = 90; // degrees, 0=right, 90=bottom
+
+  // Map exit numbers to approximate angles (clockwise from entry)
+  // Exit 1 ≈ 10 o'clock, Exit 2 ≈ 12 o'clock, Exit 3 ≈ 2 o'clock, Exit 4 ≈ 9 o'clock
+  const exitAngles = {
+    1: -30,   // ~10 o'clock
+    2: -90,   // 12 o'clock (straight)
+    3: -150,  // ~2 o'clock
+    4: -210,  // ~8 o'clock (essentially going back)
+    5: -250,
+    6: -300
+  };
+  const exitAngle = exitAngles[exitNum] || exitAngles[2] || -90;
+  const exitRad = exitAngle * Math.PI / 180;
+  const ex = cx + r * Math.cos(exitRad);
+  const ey = cy + r * Math.sin(exitRad);
+
+  // Arrow tip extending from roundabout at exit
+  const arrowLen = 10;
+  const ax = cx + (r + arrowLen) * Math.cos(exitRad);
+  const ay = cy + (r + arrowLen) * Math.sin(exitRad);
+
+  // Arrowhead
+  const headAngle = exitRad;
+  const hl = 5;
+  const ah1x = ax - hl * Math.cos(headAngle - 0.5);
+  const ah1y = ay - hl * Math.sin(headAngle - 0.5);
+  const ah2x = ax - hl * Math.cos(headAngle + 0.5);
+  const ah2y = ay - hl * Math.sin(headAngle + 0.5);
+
+  // Entry arrow from bottom
+  const entryStartY = cy + r + 12;
+
+  return `<svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="${cx}" cy="${cy}" r="${r}" stroke="rgba(255,255,255,0.4)" stroke-width="3" fill="none"/>
+    <line x1="${cx}" y1="${entryStartY}" x2="${cx}" y2="${cy + r}" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="${cx}" cy="${cy}" r="${r}" stroke="#fff" stroke-width="3" fill="none"
+      stroke-dasharray="${2 * Math.PI * r}" stroke-dashoffset="${2 * Math.PI * r * 0.5}"
+      transform="rotate(${entryAngle} ${cx} ${cy})" opacity="0"/>
+    <line x1="${ex.toFixed(1)}" y1="${ey.toFixed(1)}" x2="${ax.toFixed(1)}" y2="${ay.toFixed(1)}" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+    <polygon points="${ax.toFixed(1)},${ay.toFixed(1)} ${ah1x.toFixed(1)},${ah1y.toFixed(1)} ${ah2x.toFixed(1)},${ah2y.toFixed(1)}" fill="#fff"/>
+    ${exitNum ? `<text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="#fff" font-size="12" font-weight="800" font-family="sans-serif">${exitNum}</text>` : ''}
+  </svg>`;
+}
+
+function fmtTurnDist(m) {
+  // Format distance for the turn popup — large, friendly units
+  const mi = m / 1609.34;
+  if (mi >= 1) return { val: mi.toFixed(1), unit: 'mi' };
+  const yds = Math.round(m * 1.094);
+  if (yds >= 200) return { val: (Math.round(yds / 100) * 100).toString(), unit: 'yds' };
+  if (yds >= 50) return { val: (Math.round(yds / 50) * 50).toString(), unit: 'yds' };
+  return { val: yds.toString(), unit: 'yds' };
 }
 
 // ── ETA / remaining info ──
