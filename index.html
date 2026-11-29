@@ -116,34 +116,54 @@
     display: flex; align-items: center; justify-content: center; z-index: 1000;
   }
 
-  /* ── Floating buttons ── */
+  /* ── Floating buttons — TomTom dark circles ── */
   .map-btn {
-    position: absolute; z-index: 500; width: 44px; height: 44px;
-    background: var(--panel-bg); border: 1px solid var(--input-border);
-    border-radius: 10px; color: var(--panel-text); font-size: 13px; font-weight: 700;
+    position: absolute; z-index: 500; width: 50px; height: 50px;
+    background: rgba(40,44,55,0.9); border: none;
+    border-radius: 50%; color: #ccc; font-size: 13px; font-weight: 700;
     cursor: pointer; display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+    -webkit-tap-highlight-color: transparent;
   }
+  .map-btn svg { width: 22px; height: 22px; }
   #viewToggle { right: 54px; bottom: 16px; }
-  #viewToggle.active { color: var(--accent); border-color: var(--accent); }
+  #viewToggle.active { color: var(--accent); }
+
+  /* ── Nav bottom bar — TomTom style circular buttons ── */
+  #navBottomBar {
+    position: absolute; bottom: 0; left: 0; z-index: 1100;
+    display: none; gap: 10px; align-items: center;
+    padding: 10px 14px calc(10px + var(--safe-bottom));
+  }
+  #navBottomBar.visible { display: flex; }
+  .nav-circ-btn {
+    width: 50px; height: 50px; border-radius: 50%;
+    background: rgba(40,44,55,0.9); border: none;
+    color: #ccc; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .nav-circ-btn svg { width: 22px; height: 22px; }
+  .nav-circ-btn.stop-btn { background: rgba(180,40,40,0.9); color: #fff; }
 
   /* ── Nav chevron marker — NO transitions ── */
   .nav-chevron-marker { transition: none !important; }
   .nav-chevron-marker svg { filter: drop-shadow(0 2px 6px rgba(0,0,0,0.6)); }
 
-  /* ── Re-centre button — always visible, replaces old locate button ── */
+  /* ── Re-centre button — TomTom circle style ── */
   #recentreBtn {
     position: absolute; z-index: 500; right: 104px; bottom: 16px;
-    width: 44px; height: 44px;
-    background: var(--panel-bg); border: 1px solid var(--input-border);
-    border-radius: 10px; cursor: pointer;
+    width: 50px; height: 50px;
+    background: rgba(40,44,55,0.9); border: none;
+    border-radius: 50%; cursor: pointer;
     display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-    color: var(--panel-text);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+    color: #ccc;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
-  #recentreBtn svg { width: 20px; height: 20px; }
+  #recentreBtn svg { width: 22px; height: 22px; }
 
   /* ── Bottom summary ── */
   #summary {
@@ -159,9 +179,9 @@
   .stat-lbl { font-size: 11px; color: var(--muted); }
   .sum-btns { display: flex; gap: 8px; align-items: center; }
   .clear-route-btn {
-    padding: 6px 12px; background: none; border: 1px solid var(--danger);
-    border-radius: 16px; color: var(--danger); font-size: 12px;
-    font-weight: 600; cursor: pointer;
+    padding: 7px 14px; background: rgba(180,40,40,0.15); border: 1px solid var(--danger);
+    border-radius: 20px; color: var(--danger); font-size: 12px;
+    font-weight: 700; cursor: pointer;
   }
   #navBtn {
     padding: 6px 14px; background: var(--green); border: none;
@@ -247,48 +267,50 @@
   /* ── Turn popup — TomTom style ── */
   #turnPopup {
     position: absolute; top: calc(10px + var(--safe-top)); left: 10px; z-index: 1200;
-    display: none; gap: 6px; align-items: flex-start;
+    display: none; gap: 0; align-items: flex-start;
   }
   #turnPopup.visible { display: flex; }
   .turn-card {
-    background: var(--panel-bg); border-radius: 14px;
+    background: #1b3a6b; border-radius: 0;
     box-shadow: 0 2px 16px rgba(0,0,0,0.5);
-    border: 1px solid var(--input-border); overflow: hidden;
+    border: none; overflow: hidden;
   }
   /* Main turn card */
   .turn-main {
-    width: 220px;
+    width: 240px; border-radius: 4px; overflow: hidden;
   }
   .turn-icon-bar {
-    background: var(--accent); padding: 10px 14px;
-    display: flex; align-items: center; gap: 10px;
+    background: #1b3a6b; padding: 14px 16px;
+    display: flex; align-items: center; gap: 14px;
   }
-  .turn-icon-bar svg { width: 40px; height: 40px; flex-shrink: 0; }
+  .turn-icon-bar svg { width: 48px; height: 48px; flex-shrink: 0; }
   .turn-dist {
-    font-size: 26px; font-weight: 900; color: #fff; line-height: 1;
+    font-size: 32px; font-weight: 900; color: #fff; line-height: 1;
   }
-  .turn-dist-unit { font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.8); }
+  .turn-dist-unit { font-size: 14px; font-weight: 600; color: rgba(255,255,255,0.75); margin-left: 2px; }
   .turn-instr {
-    padding: 8px 12px; font-size: 13px; color: var(--panel-text);
-    line-height: 1.35; white-space: normal;
+    padding: 10px 14px; font-size: 15px; color: #fff; font-weight: 700;
+    line-height: 1.35; white-space: normal; background: #1b3a6b;
   }
-  /* Then card — smaller */
+  /* Then card — compact, sits right next to main */
   .turn-then {
-    width: 56px;
+    width: 72px; border-radius: 4px; overflow: hidden;
+    margin-left: 6px;
   }
   .turn-then-label {
-    background: var(--input-bg); padding: 3px 0;
-    text-align: center; font-size: 9px; font-weight: 700;
-    color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px;
+    background: #223a5c; padding: 5px 0;
+    text-align: center; font-size: 11px; font-weight: 800;
+    color: #fff; text-transform: capitalize; letter-spacing: 0;
   }
   .turn-then-icon {
-    padding: 6px; display: flex; align-items: center; justify-content: center;
-    background: var(--panel-bg);
+    padding: 8px; display: flex; align-items: center; justify-content: center;
+    background: #1b3a6b;
   }
-  .turn-then-icon svg { width: 32px; height: 32px; }
+  .turn-then-icon svg { width: 36px; height: 36px; }
   .turn-then-dist {
     text-align: center; font-size: 10px; font-weight: 700;
-    color: var(--muted); padding: 2px 4px 6px; background: var(--panel-bg);
+    color: rgba(255,255,255,0.6); padding: 2px 4px 6px; background: #1b3a6b;
+    display: none;
   }
   /* Roundabout diagram */
   .roundabout-svg { position: relative; }
@@ -321,7 +343,7 @@
 
   /* ── Speed widget ── */
   #speedWidget {
-    position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%);
+    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
     z-index: 800; display: none; align-items: center; gap: 10px;
   }
   #speedWidget.visible { display: flex; }
@@ -352,26 +374,27 @@
   .maplibregl-ctrl-logo { display: none !important; }
   .maplibregl-ctrl-bottom-left { z-index: 2 !important; }
 
-  /* ── ETA / nav info bar ── */
+  /* ── ETA / nav info — top-right TomTom style ── */
   #navInfoBar {
-    position: absolute; bottom: 0; left: 0; right: 0; z-index: 1100;
-    background: var(--panel-bg); display: none;
-    padding: 8px 14px calc(6px + var(--safe-bottom));
-    border-top: 1px solid var(--input-border);
+    position: absolute; top: calc(10px + var(--safe-top)); right: 50px; z-index: 1100;
+    background: rgba(20,25,40,0.85); display: none;
+    padding: 8px 14px; border-radius: 4px;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.5);
+    flex-direction: column; align-items: flex-end; gap: 2px;
   }
-  #navInfoBar.visible { display: flex; justify-content: space-between; align-items: center; }
-  .nav-info-item { text-align: center; }
-  .nav-info-val { font-size: 18px; font-weight: 800; color: var(--panel-text); }
-  .nav-info-lbl { font-size: 10px; color: var(--muted); margin-top: 1px; }
-  .nav-info-eta .nav-info-val { color: var(--green); }
+  #navInfoBar.visible { display: flex; }
+  .nav-info-item { text-align: right; display: flex; align-items: baseline; gap: 6px; }
+  .nav-info-val { font-size: 24px; font-weight: 900; color: #fff; }
+  .nav-info-lbl { font-size: 11px; color: rgba(255,255,255,0.5); }
+  .nav-info-eta .nav-info-val { color: #22c55e; }
 
   /* ── Lane guidance ── */
   #laneGuidance {
     position: absolute; bottom: 76px; left: 10px; z-index: 1200;
-    background: var(--panel-bg); border-radius: 10px;
+    background: rgba(20,25,40,0.9); border-radius: 8px;
     padding: 6px 10px; display: none; gap: 4px;
     box-shadow: 0 2px 12px rgba(0,0,0,0.4);
-    border: 1px solid var(--input-border);
+    border: none;
     align-items: center;
   }
   #laneGuidance.visible { display: flex; }
@@ -402,16 +425,16 @@
     .add-btn { padding: 4px 8px; font-size: 11px; }
     .go-btn { padding: 5px 14px; font-size: 12px; }
     #turnBubble { bottom: 8px; max-width: 200px; padding: 6px 10px; }
-    .turn-main { width: 180px; }
-    .turn-icon-bar { padding: 6px 10px; }
-    .turn-icon-bar svg { width: 30px; height: 30px; }
-    .turn-dist { font-size: 20px; }
-    .turn-instr { padding: 5px 8px; font-size: 11px; }
-    .turn-then { width: 44px; }
-    .turn-then-icon svg { width: 24px; height: 24px; }
-    #laneGuidance { bottom: 56px; }
-    #navInfoBar { padding: 6px 14px calc(4px + var(--safe-bottom)); }
-    .nav-info-val { font-size: 15px; }
+    .turn-main { width: 200px; }
+    .turn-icon-bar { padding: 10px 12px; }
+    .turn-icon-bar svg { width: 36px; height: 36px; }
+    .turn-dist { font-size: 24px; }
+    .turn-instr { padding: 6px 10px; font-size: 13px; }
+    .turn-then { width: 56px; }
+    .turn-then-icon svg { width: 28px; height: 28px; }
+    #laneGuidance { bottom: 16px; }
+    #navInfoBar { padding: 6px 10px; }
+    .nav-info-val { font-size: 20px; }
     #tbDist { font-size: 16px; }
     #tbInstr { font-size: 11px; }
     #poiPopup { bottom: 4px; left: 4px; right: 50px; padding: 6px 8px; }
@@ -490,9 +513,19 @@
 </div>
 
 <div id="navInfoBar">
-  <div class="nav-info-item"><div class="nav-info-val" id="navRemainDist">--</div><div class="nav-info-lbl">remaining</div></div>
-  <div class="nav-info-item nav-info-eta"><div class="nav-info-val" id="navETA">--:--</div><div class="nav-info-lbl">arrival</div></div>
-  <div class="nav-info-item"><div class="nav-info-val" id="navRemainTime">--</div><div class="nav-info-lbl">to go</div></div>
+  <div class="nav-info-item nav-info-eta"><div class="nav-info-val" id="navETA">--:--</div></div>
+  <div class="nav-info-item"><div class="nav-info-val" id="navRemainDist">--</div><div class="nav-info-lbl" id="navRemainDistLbl">mi</div></div>
+</div>
+
+<div id="navBottomBar">
+  <button class="nav-circ-btn stop-btn" onclick="toggleNav()" title="Stop navigation">
+    <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+  </button>
+  <button class="nav-circ-btn" onclick="recentreMap()" title="Re-centre">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+      <path d="M5 12l7-7 7 7M12 5v14"/>
+    </svg>
+  </button>
 </div>
 
 <div id="laneGuidance"></div>
@@ -1378,6 +1411,9 @@ function toggleNav() {
     document.getElementById('summary').classList.remove('visible');
     document.getElementById('speedWidget').classList.add('visible');
     document.getElementById('navInfoBar').classList.add('visible');
+    document.getElementById('navBottomBar').classList.add('visible');
+    document.getElementById('recentreBtn').style.display = 'none';
+    document.getElementById('viewToggle').style.display = 'none';
     is3D = true;
     document.getElementById('viewToggle').classList.add('active');
 
@@ -1413,8 +1449,11 @@ function toggleNav() {
     document.getElementById('turnPopup').classList.remove('visible');
     document.getElementById('speedWidget').classList.remove('visible');
     document.getElementById('navInfoBar').classList.remove('visible');
+    document.getElementById('navBottomBar').classList.remove('visible');
     document.getElementById('laneGuidance').classList.remove('visible');
     document.getElementById('summary').classList.add('visible');
+    document.getElementById('recentreBtn').style.display = '';
+    document.getElementById('viewToggle').style.display = '';
     is3D = false;
     document.getElementById('viewToggle').classList.remove('active');
     map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
@@ -1584,7 +1623,10 @@ function clearRoute() {
     document.getElementById('turnPopup').classList.remove('visible');
     document.getElementById('speedWidget').classList.remove('visible');
     document.getElementById('navInfoBar').classList.remove('visible');
+    document.getElementById('navBottomBar').classList.remove('visible');
     document.getElementById('laneGuidance').classList.remove('visible');
+    document.getElementById('recentreBtn').style.display = '';
+    document.getElementById('viewToggle').style.display = '';
     removeNavMarker();
     userDragged = false;
     is3D = false;
@@ -2249,7 +2291,7 @@ function fmtTurnDist(m) {
   return { val: yds.toString(), unit: 'yds' };
 }
 
-// ── ETA / remaining info ──
+// ── ETA / remaining info — TomTom top-right display ──
 function updateNavInfo() {
   if (!isNav || !routeCoords || !cumulativeDist.length) return;
   const totalDist = cumulativeDist[cumulativeDist.length - 1];
@@ -2258,9 +2300,15 @@ function updateNavInfo() {
   const fraction = totalDist > 0 ? travelledDist / totalDist : 0;
   const remainSec = Math.max(0, routeTotalSeconds * (1 - fraction));
 
-  // Update display
-  document.getElementById('navRemainDist').textContent = fmtDist(remainDist);
-  document.getElementById('navRemainTime').textContent = fmtDur(remainSec);
+  // Distance display — number + unit label
+  const mi = remainDist / 1609.34;
+  if (mi >= 0.5) {
+    document.getElementById('navRemainDist').textContent = mi.toFixed(1);
+    document.getElementById('navRemainDistLbl').textContent = 'mi';
+  } else {
+    document.getElementById('navRemainDist').textContent = Math.round(remainDist * 1.094);
+    document.getElementById('navRemainDistLbl').textContent = 'yds';
+  }
 
   // ETA = now + remaining seconds
   const eta = new Date(Date.now() + remainSec * 1000);
