@@ -606,6 +606,9 @@
       <div class="setting-label"><span class="s-icon">📷</span> Speed cameras</div>
       <label class="toggle-switch"><input type="checkbox" id="showCameras" checked onchange="savePOISettings()"><span class="toggle-slider"></span></label>
     </div>
+    <div class="setting-row" style="margin-top:4px;">
+      <div class="setting-label" style="font-size:12px;color:#999;" id="camerasCacheAge">Camera data: not cached</div>
+    </div>
   </div>
 </div>
 
@@ -863,6 +866,9 @@ let totalRouteLength = 0;
 let routePOIs = [];
 let routeCameras = []; // Speed cameras along the route
 let cameraMarkers = []; // Map markers for speed cameras
+let cameraRetryTimer = null; // 60s retry interval for camera fetch
+let cameraFreshThisSession = false; // true once we get a live Overpass response this session
+const CAMERA_CACHE_KEY = 'routePlannerCameraCache'; // localStorage key
 let speedLimits = []; // Array of {startIdx, endIdx, limit} along route
 let routeTotalSeconds = 0; // Total route duration from API
 let laneSections = []; // Lane guidance sections from TomTom
@@ -1047,6 +1053,88 @@ function searchRoutePOIs() {
 }
 
 // ── Speed camera search via Overpass (optional, silent failure) ──
+// Process raw Overpass elements against the current route and display them
+function applyCameraElements(elements, source) {
+  routeCameras = [];
+  cameraMarkers.forEach(m => m.remove());
+  cameraMarkers.length = 0;
+
+  if (!routeCoords || routeCoords.length < 2) return;
+
+  (elements || []).forEach(el => {
+    const isCamera = (el.tags && el.tags.highway === 'speed_camera') ||
+                     (el.tags && el.tags.enforcement === 'maxspeed');
+    if (!isCamera) return;
+
+    let minDist = Infinity, nearestIdx = 0;
+    for (let i = 0; i < routeCoords.length; i += 3) {
+      const d = haversine(el.lat, el.lon, routeCoords[i][1], routeCoords[i][0]);
+      if (d < minDist) { minDist = d; nearestIdx = i; }
+    }
+    if (minDist > 100) return;
+
+    let distAlong = 0;
+    for (let i = 1; i <= nearestIdx && i < routeCoords.length; i++) {
+      distAlong += haversine(routeCoords[i-1][1], routeCoords[i-1][0], routeCoords[i][1], routeCoords[i][0]);
+    }
+    const pct = totalRouteLength > 0 ? (distAlong / totalRouteLength) * 100 : 0;
+    const maxspeed = el.tags.maxspeed ? parseInt(el.tags.maxspeed) : null;
+    routeCameras.push({ lat: el.lat, lng: el.lon, maxspeed, pct, distAlong, nearestIdx });
+  });
+
+  routeCameras.sort((a, b) => a.distAlong - b.distAlong);
+  console.log(`Speed cameras on route (${source}): ${routeCameras.length}`);
+
+  document.getElementById('sCamCount').textContent = routeCameras.length;
+  document.getElementById('sCamWrap').style.display = '';
+
+  // Add camera markers to the map
+  routeCameras.forEach(cam => {
+    const el = document.createElement('div');
+    el.style.cssText = 'width:32px;height:32px;cursor:pointer;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.4));';
+    el.innerHTML = `<svg width="32" height="32" viewBox="0 0 40 40" fill="none">
+      <circle cx="20" cy="20" r="19" fill="#fff"/>
+      <circle cx="20" cy="20" r="16" fill="#fff" stroke="#d4000f" stroke-width="5"/>
+      <rect x="12" y="14" width="13" height="10" rx="1.5" fill="#222"/>
+      <rect x="13.5" y="15.5" width="4.5" height="3" rx="0.5" fill="#555"/>
+      <circle cx="20" cy="20" r="3" fill="#444" stroke="#333" stroke-width="0.5"/>
+      <circle cx="20" cy="20" r="1.5" fill="#222"/>
+      <rect x="25" y="16" width="4" height="6" rx="0.5" fill="#222"/>
+      <rect x="17" y="11" width="3" height="3" rx="0.5" fill="#222"/>
+    </svg>`;
+    const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+      .setLngLat([cam.lng, cam.lat]).addTo(map);
+    cameraMarkers.push(marker);
+  });
+
+  renderRouteBar();
+}
+
+// Format camera cache age for display
+function getCameraCacheAgeText() {
+  try {
+    const raw = localStorage.getItem(CAMERA_CACHE_KEY);
+    if (!raw) return 'Camera data: not cached';
+    const cache = JSON.parse(raw);
+    if (!cache.timestamp) return 'Camera data: not cached';
+    const ageMs = Date.now() - cache.timestamp;
+    const mins = Math.floor(ageMs / 60000);
+    const hrs = Math.floor(mins / 60);
+    const days = Math.floor(hrs / 24);
+    let ageStr;
+    if (mins < 1) ageStr = 'just now';
+    else if (mins < 60) ageStr = `${mins} min${mins !== 1 ? 's' : ''} ago`;
+    else if (hrs < 24) ageStr = `${hrs} hr${hrs !== 1 ? 's' : ''} ago`;
+    else ageStr = `${days} day${days !== 1 ? 's' : ''} ago`;
+    return `Camera data: cached ${ageStr} (${cache.count || 0} cameras)`;
+  } catch(e) { return 'Camera data: not cached'; }
+}
+
+function updateCameraCacheAgeDisplay() {
+  const el = document.getElementById('camerasCacheAge');
+  if (el) el.textContent = getCameraCacheAgeText();
+}
+
 function searchRouteCameras() {
   if (!routeCoords || routeCoords.length < 2) return;
 
@@ -1074,10 +1162,11 @@ function searchRouteCameras() {
 
   function tryCameraFetch(idx) {
     if (idx >= endpoints.length) {
-      console.log('Camera search: all Overpass endpoints failed (silent)');
-      // Update camera count to 0
-      document.getElementById('sCamCount').textContent = '0';
-      document.getElementById('sCamWrap').style.display = '';
+      console.log('Camera search: all Overpass endpoints failed — trying cache');
+      // All endpoints failed — load from cache if available
+      loadCamerasFromCache();
+      // Start retry timer if not already running and we haven't got fresh data this session
+      startCameraRetryTimer();
       return;
     }
     const controller = new AbortController();
@@ -1086,62 +1175,28 @@ function searchRouteCameras() {
     fetch(url, { mode: 'cors', signal: controller.signal })
       .then(r => { clearTimeout(tid); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then(data => {
-        routeCameras = [];
-        cameraMarkers.forEach(m => m.remove());
-        cameraMarkers.length = 0;
+        const elements = data.elements || [];
 
-        (data.elements || []).forEach(el => {
-          const isCamera = (el.tags && el.tags.highway === 'speed_camera') ||
-                           (el.tags && el.tags.enforcement === 'maxspeed');
-          if (!isCamera) return;
+        // Save to localStorage cache
+        try {
+          localStorage.setItem(CAMERA_CACHE_KEY, JSON.stringify({
+            timestamp: Date.now(),
+            count: elements.filter(el => (el.tags && el.tags.highway === 'speed_camera') || (el.tags && el.tags.enforcement === 'maxspeed')).length,
+            elements: elements
+          }));
+          console.log('Camera data cached to localStorage');
+        } catch(e) { console.log('Failed to cache camera data:', e.message); }
 
-          let minDist = Infinity, nearestIdx = 0;
-          for (let i = 0; i < routeCoords.length; i += 3) {
-            const d = haversine(el.lat, el.lon, routeCoords[i][1], routeCoords[i][0]);
-            if (d < minDist) { minDist = d; nearestIdx = i; }
-          }
-          if (minDist > 100) return;
+        cameraFreshThisSession = true;
+        stopCameraRetryTimer();
+        updateCameraCacheAgeDisplay();
 
-          let distAlong = 0;
-          for (let i = 1; i <= nearestIdx && i < routeCoords.length; i++) {
-            distAlong += haversine(routeCoords[i-1][1], routeCoords[i-1][0], routeCoords[i][1], routeCoords[i][0]);
-          }
-          const pct = totalRouteLength > 0 ? (distAlong / totalRouteLength) * 100 : 0;
-          const maxspeed = el.tags.maxspeed ? parseInt(el.tags.maxspeed) : null;
-          routeCameras.push({ lat: el.lat, lng: el.lon, maxspeed, pct, distAlong, nearestIdx });
-        });
-
-        routeCameras.sort((a, b) => a.distAlong - b.distAlong);
-        console.log(`Speed cameras on route: ${routeCameras.length}`);
-
-        // Update camera count in summary
-        document.getElementById('sCamCount').textContent = routeCameras.length;
-        document.getElementById('sCamWrap').style.display = '';
+        // Apply to current route
+        applyCameraElements(elements, 'live');
 
         if (routeCameras.length > 0) {
           showToast(`Found ${routeCameras.length} speed cameras`);
         }
-
-        // Add camera markers to the map
-        routeCameras.forEach(cam => {
-          const el = document.createElement('div');
-          el.style.cssText = 'width:32px;height:32px;cursor:pointer;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.4));';
-          el.innerHTML = `<svg width="32" height="32" viewBox="0 0 40 40" fill="none">
-            <circle cx="20" cy="20" r="19" fill="#fff"/>
-            <circle cx="20" cy="20" r="16" fill="#fff" stroke="#d4000f" stroke-width="5"/>
-            <rect x="12" y="14" width="13" height="10" rx="1.5" fill="#222"/>
-            <rect x="13.5" y="15.5" width="4.5" height="3" rx="0.5" fill="#555"/>
-            <circle cx="20" cy="20" r="3" fill="#444" stroke="#333" stroke-width="0.5"/>
-            <circle cx="20" cy="20" r="1.5" fill="#222"/>
-            <rect x="25" y="16" width="4" height="6" rx="0.5" fill="#222"/>
-            <rect x="17" y="11" width="3" height="3" rx="0.5" fill="#222"/>
-          </svg>`;
-          const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-            .setLngLat([cam.lng, cam.lat]).addTo(map);
-          cameraMarkers.push(marker);
-        });
-
-        renderRouteBar();
       })
       .catch(err => {
         clearTimeout(tid);
@@ -1151,6 +1206,49 @@ function searchRouteCameras() {
   }
 
   tryCameraFetch(0);
+}
+
+function loadCamerasFromCache() {
+  try {
+    const raw = localStorage.getItem(CAMERA_CACHE_KEY);
+    if (!raw) {
+      console.log('No camera cache available');
+      document.getElementById('sCamCount').textContent = '0';
+      document.getElementById('sCamWrap').style.display = '';
+      updateCameraCacheAgeDisplay();
+      return;
+    }
+    const cache = JSON.parse(raw);
+    console.log(`Loading cameras from cache (age: ${Math.round((Date.now() - cache.timestamp) / 60000)} mins)`);
+    applyCameraElements(cache.elements || [], 'cache');
+    updateCameraCacheAgeDisplay();
+    if (routeCameras.length > 0) {
+      showToast(`${routeCameras.length} cameras from cache`);
+    }
+  } catch(e) {
+    console.log('Failed to load camera cache:', e.message);
+    document.getElementById('sCamCount').textContent = '0';
+    document.getElementById('sCamWrap').style.display = '';
+  }
+}
+
+function startCameraRetryTimer() {
+  if (cameraRetryTimer || cameraFreshThisSession) return;
+  console.log('Starting camera retry timer (every 60s)');
+  cameraRetryTimer = setInterval(() => {
+    if (cameraFreshThisSession) { stopCameraRetryTimer(); return; }
+    if (!routeCoords || routeCoords.length < 2) return;
+    console.log('Retrying camera fetch...');
+    searchRouteCameras();
+  }, 60000);
+}
+
+function stopCameraRetryTimer() {
+  if (cameraRetryTimer) {
+    clearInterval(cameraRetryTimer);
+    cameraRetryTimer = null;
+    console.log('Camera retry timer stopped');
+  }
 }
 
 function renderRouteBar() {
@@ -1809,7 +1907,9 @@ function savePOISettings() {
   cameraMarkers.forEach(m => m.getElement().style.display = showCams ? '' : 'none');
 }
 function toggleSettings() {
-  document.getElementById('settingsPanel').classList.toggle('visible');
+  const panel = document.getElementById('settingsPanel');
+  panel.classList.toggle('visible');
+  if (panel.classList.contains('visible')) updateCameraCacheAgeDisplay();
 }
 function getPOISetting(type) {
   const map = { fuel: 'showFuel', fast_food: 'showFastFood', restaurant: 'showRestaurant', cafe: 'showCafe' };
@@ -2206,6 +2306,8 @@ function clearRoute() {
   routeCameras = [];
   cameraMarkers.forEach(m => m.remove());
   cameraMarkers.length = 0;
+  cameraFreshThisSession = false;
+  stopCameraRetryTimer();
   totalRouteLength = 0;
   hasRoute = false;
   speedLimits = [];
