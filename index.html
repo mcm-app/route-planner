@@ -10,6 +10,10 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
+<link rel="shortcut icon" type="image/png" href="icon-192.png">
+<link rel="icon" href="favicon.ico" sizes="any">
 <title>Route Planner</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css">
 <style>
@@ -223,6 +227,14 @@
     box-shadow: 0 1px 4px rgba(0,0,0,0.3);
   }
   .rb-dest { background: var(--danger); }
+  .rb-dest-track {
+    position: absolute; top: -10px; left: 50%; transform: translateX(-50%);
+    width: 20px; height: 20px; border-radius: 50%;
+    background: var(--danger);
+    display: none; align-items: center; justify-content: center;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+    z-index: 3; transition: top 0.5s ease;
+  }
   .rb-start { background: var(--green); }
   .rb-track {
     flex: 1; width: 4px; background: var(--route-green);
@@ -234,13 +246,10 @@
     background: rgba(0,230,77,0.3); border-radius: 2px;
     transition: height 0.5s ease;
   }
-  .rb-user-pos {
-    position: absolute; left: 50%; width: 10px; height: 10px;
-    background: var(--accent); border: 2px solid #fff;
-    border-radius: 50%; transform: translateX(-50%);
-    box-shadow: 0 0 6px rgba(59,156,255,0.6);
-    transition: bottom 0.5s ease;
-    z-index: 2;
+  .rb-vehicle {
+    position: absolute; bottom: -2px; left: 50%;
+    transform: translateX(-50%);
+    z-index: 5; pointer-events: none;
   }
   .rb-poi {
     position: absolute; left: 50%; transform: translateX(-50%);
@@ -249,7 +258,9 @@
     display: flex; align-items: center; justify-content: center;
     font-size: 16px; cursor: pointer; z-index: 1;
     box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+    transition: bottom 0.5s ease, opacity 0.3s ease;
   }
+  .rb-poi.passed { opacity: 0; pointer-events: none; }
   .rb-poi-label {
     position: absolute; right: 40px; top: 50%; transform: translateY(-50%);
     background: var(--panel-bg); color: var(--panel-text);
@@ -267,8 +278,15 @@
     display: flex; align-items: center; justify-content: center;
     z-index: 2; cursor: pointer;
     box-shadow: 0 0 6px rgba(212,0,15,0.5);
+    transition: bottom 0.5s ease, opacity 0.3s ease;
   }
+  .rb-cam.passed { opacity: 0; pointer-events: none; }
   .rb-cam svg { width: 13px; height: 13px; }
+  /* Next POI distance under route bar */
+  .rb-next-poi {
+    font-size: 10px; color: var(--muted); margin-top: 2px;
+    text-align: center; flex-shrink: 0; white-space: nowrap;
+  }
 
   /* Settings button */
   #settingsBtn {
@@ -596,13 +614,17 @@
 </div>
 
 <div id="routeBar">
-  <div class="rb-endpoint rb-dest"><svg width="14" height="14" viewBox="0 0 24 24" fill="#fff"><path d="M4 2v20M4 4h13l-3 4 3 4H4" stroke="#fff" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/><rect x="6" y="5" width="4" height="3" fill="#fff" opacity="0.9"/><rect x="10" y="5" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="6" y="8" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="10" y="8" width="4" height="3" fill="#fff" opacity="0.9"/></svg></div>
+  <div class="rb-endpoint rb-dest" id="rbDestStatic"><svg width="14" height="14" viewBox="0 0 24 24" fill="#fff"><path d="M4 2v20M4 4h13l-3 4 3 4H4" stroke="#fff" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/><rect x="6" y="5" width="4" height="3" fill="#fff" opacity="0.9"/><rect x="10" y="5" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="6" y="8" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="10" y="8" width="4" height="3" fill="#fff" opacity="0.9"/></svg></div>
   <div class="rb-track" id="rbTrack">
     <div class="rb-travelled" id="rbTravelled"></div>
-    <div class="rb-user-pos" id="rbUser" style="bottom:0"></div>
+    <div class="rb-dest-track" id="rbDestTrack"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 2v20M4 4h13l-3 4 3 4H4" stroke="#fff" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/><rect x="6" y="5" width="4" height="3" fill="#fff" opacity="0.9"/><rect x="10" y="5" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="6" y="8" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="10" y="8" width="4" height="3" fill="#fff" opacity="0.9"/></svg></div>
+    <div class="rb-vehicle" id="rbVehicle">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="var(--accent)"><polygon points="12,2 22,20 12,14 2,20"/></svg>
+    </div>
   </div>
   <div class="rb-endpoint rb-start"><svg width="10" height="10" viewBox="0 0 24 24" fill="#fff"><polygon points="12,2 22,20 12,14 2,20"/></svg></div>
   <div class="rb-dist-label" id="rbDist"></div>
+  <div class="rb-next-poi" id="rbNextPoi"></div>
 </div>
 
 <div id="turnBubble">
@@ -1083,13 +1105,16 @@ function renderRouteBar() {
   // Remove old POIs and cameras from route bar
   track.querySelectorAll('.rb-poi, .rb-cam').forEach(el => el.remove());
 
-  routePOIs.forEach(poi => {
-    // Skip POIs that would overlap the start/dest endpoints
-    if (poi.pct < 4 || poi.pct > 96) return;
-    // Skip if POI type is hidden in settings
+  // Build all POI + camera elements on the bar
+  // During planning: show at their % position along route
+  // During navigation: updateRouteBarPOIs() will reposition them
+  routePOIs.forEach((poi, i) => {
+    if (poi.pct < 2 || poi.pct > 98) return;
     if (!getPOISetting(poi.type)) return;
     const el = document.createElement('div');
     el.className = 'rb-poi';
+    el.dataset.distAlong = poi.distAlong;
+    el.dataset.idx = i;
     el.style.bottom = poi.pct + '%';
     el.innerHTML = `${poi.icon}<div class="rb-poi-label">${poi.name || poi.type}</div>`;
     el.onclick = (e) => {
@@ -1101,11 +1126,13 @@ function renderRouteBar() {
 
   // Speed camera markers on route bar
   const showCams = document.getElementById('showCameras');
-  routeCameras.forEach(cam => {
-    if (cam.pct < 4 || cam.pct > 96) return;
+  routeCameras.forEach((cam, i) => {
+    if (cam.pct < 2 || cam.pct > 98) return;
     if (showCams && !showCams.checked) return;
     const el = document.createElement('div');
     el.className = 'rb-cam';
+    el.dataset.distAlong = cam.distAlong;
+    el.dataset.idx = i;
     el.style.bottom = cam.pct + '%';
     el.innerHTML = `<svg viewBox="0 0 40 40" fill="none">
       <circle cx="20" cy="20" r="19" fill="#fff"/>
@@ -1131,7 +1158,80 @@ function renderRouteBar() {
   if (startEl) startEl.innerHTML = `<svg width="10" height="10" viewBox="0 0 24 24" fill="#fff"><polygon points="12,2 22,20 12,14 2,20"/></svg>`;
 
   document.getElementById('rbDist').textContent = fmtDist(totalRouteLength);
+  document.getElementById('rbNextPoi').textContent = '';
   document.getElementById('routeBar').classList.add('visible');
+}
+
+// Update POI positions on route bar during navigation
+// POIs move downward toward the fixed vehicle arrow at the bottom
+// Once passed, they fade out. Distance to next POI shown below bar.
+function updateRouteBarPOIs(userDistAlong) {
+  const track = document.getElementById('rbTrack');
+  if (!track) return;
+
+  const remainingDist = totalRouteLength - userDistAlong;
+
+  // All POI + camera markers on the bar
+  const markers = track.querySelectorAll('.rb-poi, .rb-cam');
+  let nearestUpcomingDist = Infinity;
+  let nearestUpcomingIcon = '';
+
+  markers.forEach(el => {
+    const markerDist = parseFloat(el.dataset.distAlong);
+    const distAhead = markerDist - userDistAlong;
+
+    if (distAhead < -50) {
+      // Passed — hide it
+      el.classList.add('passed');
+      el.style.bottom = '0%';
+    } else if (distAhead <= 0) {
+      // Just passing — at vehicle position
+      el.style.bottom = '0%';
+      el.classList.add('passed');
+    } else {
+      el.classList.remove('passed');
+      // Position relative to remaining distance
+      // The bar represents the remaining route: bottom = vehicle, top = destination
+      const pctOfRemaining = remainingDist > 0 ? (distAhead / remainingDist) * 100 : 100;
+      // Clamp between 2% and 96%
+      const clampedPct = Math.max(2, Math.min(96, pctOfRemaining));
+      el.style.bottom = clampedPct + '%';
+
+      // Track nearest upcoming POI
+      if (distAhead < nearestUpcomingDist) {
+        nearestUpcomingDist = distAhead;
+        // Get icon — either emoji text or camera
+        if (el.classList.contains('rb-cam')) {
+          nearestUpcomingIcon = '📷';
+        } else {
+          nearestUpcomingIcon = el.textContent.charAt(0);
+        }
+      }
+    }
+  });
+
+  // Move the destination flag down toward the vehicle as you approach
+  const destTrack = document.getElementById('rbDestTrack');
+  if (destTrack && remainingDist >= 0) {
+    // Convert remaining distance to a percentage of track height
+    // top:0 = at top of track (destination), as remaining shrinks it moves down
+    const trackHeight = track.offsetHeight;
+    if (trackHeight > 0) {
+      // remaining/total gives how far the dest is from vehicle (1=full, 0=arrived)
+      const destPct = totalRouteLength > 0 ? (remainingDist / totalRouteLength) : 1;
+      // top position: 0% = at top, 100% = at bottom (vehicle)
+      const topPx = (1 - destPct) * trackHeight - 10; // -10 to center the 20px icon
+      destTrack.style.top = Math.max(-10, topPx) + 'px';
+    }
+  }
+
+  // Show distance to next POI below the route bar
+  const nextPoiEl = document.getElementById('rbNextPoi');
+  if (nearestUpcomingDist < Infinity && nearestUpcomingDist < totalRouteLength) {
+    nextPoiEl.textContent = `${nearestUpcomingIcon} ${fmtDist(nearestUpcomingDist)}`;
+  } else {
+    nextPoiEl.textContent = '';
+  }
 }
 
 // ── POI popup ──
@@ -1240,8 +1340,10 @@ function updateRouteBarPosition(lat, lng) {
   }
 
   const pct = (distAlong / totalRouteLength) * 100;
-  document.getElementById('rbUser').style.bottom = pct + '%';
   document.getElementById('rbTravelled').style.height = pct + '%';
+
+  // Update route bar POIs — they move toward the fixed vehicle arrow at bottom
+  updateRouteBarPOIs(distAlong);
 }
 
 // ── GPS — always on, no toggle ──
@@ -1738,6 +1840,8 @@ function toggleNav() {
     document.getElementById('recentreBtn').style.display = 'none';
     document.getElementById('viewToggle').style.display = 'none';
     document.getElementById('settingsBtn').style.display = 'none';
+    document.getElementById('rbDestStatic').style.display = 'none';
+    document.getElementById('rbDestTrack').style.display = 'flex';
     is3D = true;
     document.getElementById('viewToggle').classList.add('active');
 
@@ -1779,9 +1883,15 @@ function toggleNav() {
     document.getElementById('recentreBtn').style.display = '';
     document.getElementById('viewToggle').style.display = '';
     document.getElementById('settingsBtn').style.display = '';
+    document.getElementById('rbDestStatic').style.display = '';
+    document.getElementById('rbDestTrack').style.display = 'none';
+    document.getElementById('rbDestTrack').style.top = '-10px';
     is3D = false;
     document.getElementById('viewToggle').classList.remove('active');
     map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+
+    // Re-render route bar POIs back to static positions
+    renderRouteBar();
 
     // Remove nav chevron, restore blue dot
     removeNavMarker();
@@ -2067,6 +2177,9 @@ function clearRoute() {
     document.getElementById('recentreBtn').style.display = '';
     document.getElementById('viewToggle').style.display = '';
     document.getElementById('settingsBtn').style.display = '';
+    document.getElementById('rbDestStatic').style.display = '';
+    document.getElementById('rbDestTrack').style.display = 'none';
+    document.getElementById('rbDestTrack').style.top = '-10px';
     removeNavMarker();
     userDragged = false;
     is3D = false;
