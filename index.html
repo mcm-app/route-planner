@@ -961,7 +961,7 @@ function searchRoutePOIs() {
     node["enforcement"="maxspeed"](${minLat},${minLng},${maxLat},${maxLng});
   );out body;`;
 
-  // Try multiple Overpass endpoints for reliability
+  // Try multiple Overpass endpoints for reliability (using GET to avoid CORS preflight)
   const endpoints = [
     'https://overpass-api.de/api/interpreter',
     'https://overpass.openstreetmap.ru/api/interpreter',
@@ -978,10 +978,8 @@ function searchRoutePOIs() {
     console.log(`POI+camera search via ${endpoints[idx]}...`);
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 12000);
-    fetch(endpoints[idx], {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'data=' + encodeURIComponent(query),
+    const url = endpoints[idx] + '?data=' + encodeURIComponent(query);
+    fetch(url, {
       signal: controller.signal
     })
       .then(r => {
