@@ -964,8 +964,8 @@ function searchRoutePOIs() {
   // Try multiple Overpass endpoints for reliability
   const endpoints = [
     'https://overpass-api.de/api/interpreter',
-    'https://overpass.kumi.systems/api/interpreter',
-    'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+    'https://overpass.openstreetmap.ru/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter'
   ];
 
   function tryFetch(idx) {
@@ -976,11 +976,16 @@ function searchRoutePOIs() {
       return;
     }
     console.log(`POI+camera search via ${endpoints[idx]}...`);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 12000);
     fetch(endpoints[idx], {
       method: 'POST',
-      body: 'data=' + encodeURIComponent(query)
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'data=' + encodeURIComponent(query),
+      signal: controller.signal
     })
       .then(r => {
+        clearTimeout(timeoutId);
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
       })
@@ -1084,6 +1089,7 @@ function searchRoutePOIs() {
         renderRouteBar();
       })
       .catch(err => {
+        clearTimeout(timeoutId);
         console.warn(`Overpass endpoint ${endpoints[idx]} failed:`, err);
         showToast(`Trying backup server... (${idx + 1}/${endpoints.length})`);
         tryFetch(idx + 1);
@@ -1859,6 +1865,9 @@ function toggleNav() {
       pitch: 60, zoom: 16, duration: 800,
       padding: { top: Math.round(window.innerHeight * 0.4), bottom: 0, left: 0, right: 0 }
     });
+
+    // Show ETA and distance immediately without waiting for GPS update
+    updateNavInfo();
   } else {
     releaseWakeLock();
     clearInterval(deadReckonTimer);
