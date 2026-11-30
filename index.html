@@ -246,11 +246,7 @@
     background: rgba(0,230,77,0.3); border-radius: 2px;
     transition: height 0.5s ease;
   }
-  .rb-vehicle {
-    position: absolute; bottom: -2px; left: 50%;
-    transform: translateX(-50%);
-    z-index: 5; pointer-events: none;
-  }
+  .rb-start.vehicle { background: var(--accent); }
   .rb-poi {
     position: absolute; left: 50%; transform: translateX(-50%);
     width: 32px; height: 32px; background: var(--panel-bg);
@@ -618,11 +614,8 @@
   <div class="rb-track" id="rbTrack">
     <div class="rb-travelled" id="rbTravelled"></div>
     <div class="rb-dest-track" id="rbDestTrack"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 2v20M4 4h13l-3 4 3 4H4" stroke="#fff" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/><rect x="6" y="5" width="4" height="3" fill="#fff" opacity="0.9"/><rect x="10" y="5" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="6" y="8" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="10" y="8" width="4" height="3" fill="#fff" opacity="0.9"/></svg></div>
-    <div class="rb-vehicle" id="rbVehicle">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="var(--accent)"><polygon points="12,2 22,20 12,14 2,20"/></svg>
-    </div>
   </div>
-  <div class="rb-endpoint rb-start"><svg width="10" height="10" viewBox="0 0 24 24" fill="#fff"><polygon points="12,2 22,20 12,14 2,20"/></svg></div>
+  <div class="rb-endpoint rb-start" id="rbStart"><svg width="10" height="10" viewBox="0 0 24 24" fill="#fff"><polygon points="12,2 22,20 12,14 2,20"/></svg></div>
   <div class="rb-dist-label" id="rbDist"></div>
   <div class="rb-next-poi" id="rbNextPoi"></div>
 </div>
@@ -1842,6 +1835,7 @@ function toggleNav() {
     document.getElementById('settingsBtn').style.display = 'none';
     document.getElementById('rbDestStatic').style.display = 'none';
     document.getElementById('rbDestTrack').style.display = 'flex';
+    document.getElementById('rbStart').classList.add('vehicle');
     is3D = true;
     document.getElementById('viewToggle').classList.add('active');
 
@@ -1886,6 +1880,7 @@ function toggleNav() {
     document.getElementById('rbDestStatic').style.display = '';
     document.getElementById('rbDestTrack').style.display = 'none';
     document.getElementById('rbDestTrack').style.top = '-10px';
+    document.getElementById('rbStart').classList.remove('vehicle');
     is3D = false;
     document.getElementById('viewToggle').classList.remove('active');
     map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
@@ -2180,6 +2175,7 @@ function clearRoute() {
     document.getElementById('rbDestStatic').style.display = '';
     document.getElementById('rbDestTrack').style.display = 'none';
     document.getElementById('rbDestTrack').style.top = '-10px';
+    document.getElementById('rbStart').classList.remove('vehicle');
     removeNavMarker();
     userDragged = false;
     is3D = false;
