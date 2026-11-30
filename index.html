@@ -379,18 +379,19 @@
 
   /* ── ETA / nav info — above route bar, top-right ── */
   #navInfoBar {
-    position: absolute; top: calc(6px + var(--safe-top)); right: 4px; z-index: 1100;
+    position: absolute; top: calc(6px + var(--safe-top)); right: 44px; z-index: 1100;
     background: rgba(30,35,50,0.85); display: none;
-    flex-direction: column; align-items: flex-end; gap: 2px;
-    padding: 8px 12px; border-radius: 10px;
+    flex-direction: column; align-items: flex-end; gap: 1px;
+    padding: 6px 10px; border-radius: 8px;
     backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
     box-shadow: 0 2px 10px rgba(0,0,0,0.4);
   }
   #navInfoBar.visible { display: flex; }
-  .nav-info-item { text-align: right; display: flex; align-items: baseline; gap: 4px; }
-  .nav-info-val { font-size: 26px; font-weight: 900; color: #fff; }
-  .nav-info-lbl { font-size: 13px; font-weight: 700; color: rgba(255,255,255,0.6); }
+  .nav-info-item { text-align: right; display: flex; align-items: center; gap: 4px; }
+  .nav-info-val { font-size: 18px; font-weight: 900; color: #fff; }
+  .nav-info-lbl { font-size: 11px; font-weight: 700; color: rgba(255,255,255,0.6); }
   .nav-info-eta .nav-info-val { color: #fff; }
+  .nav-info-flag { width: 14px; height: 14px; opacity: 0.7; }
 
   /* ── Lane guidance ── */
   #laneGuidance {
@@ -437,8 +438,8 @@
     .turn-then { width: 56px; }
     .turn-then-icon svg { width: 28px; height: 28px; }
     #laneGuidance { bottom: 16px; }
-    #navInfoBar { padding: 6px 10px; }
-    .nav-info-val { font-size: 20px; }
+    #navInfoBar { padding: 5px 8px; }
+    .nav-info-val { font-size: 15px; }
     #tbDist { font-size: 16px; }
     #tbInstr { font-size: 11px; }
     #poiPopup { bottom: 4px; left: 4px; right: 50px; padding: 6px 8px; }
@@ -474,12 +475,12 @@
 
 <button class="map-btn" id="viewToggle" onclick="toggle3D()">3D</button>
 <div id="routeBar">
-  <div class="rb-endpoint rb-dest">B</div>
+  <div class="rb-endpoint rb-dest"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="7" height="7" fill="#fff"/><rect x="8" y="1" width="7" height="7" fill="#333"/><rect x="1" y="8" width="7" height="7" fill="#333"/><rect x="8" y="8" width="7" height="7" fill="#fff"/></svg></div>
   <div class="rb-track" id="rbTrack">
     <div class="rb-travelled" id="rbTravelled"></div>
     <div class="rb-user-pos" id="rbUser" style="bottom:0"></div>
   </div>
-  <div class="rb-endpoint rb-start">A</div>
+  <div class="rb-endpoint rb-start"><svg width="10" height="10" viewBox="0 0 24 24" fill="#fff"><polygon points="12,2 22,20 12,14 2,20"/></svg></div>
   <div class="rb-dist-label" id="rbDist"></div>
 </div>
 
@@ -517,8 +518,8 @@
 </div>
 
 <div id="navInfoBar">
+  <div class="nav-info-item"><svg class="nav-info-flag" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="7" height="7" fill="#fff"/><rect x="8" y="1" width="7" height="7" fill="#333"/><rect x="1" y="8" width="7" height="7" fill="#333"/><rect x="8" y="8" width="7" height="7" fill="#fff"/></svg><div class="nav-info-val" id="navRemainDist">--</div><div class="nav-info-lbl" id="navRemainDistLbl">mi</div></div>
   <div class="nav-info-item nav-info-eta"><div class="nav-info-val" id="navETA">--:--</div></div>
-  <div class="nav-info-item"><div class="nav-info-val" id="navRemainDist">--</div><div class="nav-info-lbl" id="navRemainDistLbl">mi</div></div>
 </div>
 
 <div id="navBottomBar">
@@ -1805,13 +1806,21 @@ function render() {
   box.innerHTML = '';
   stops.forEach((s, i) => {
     const cls = i === 0 ? 'start' : i === stops.length - 1 ? 'end' : 'via';
-    const letter = String.fromCharCode(65 + i);
-    const ph = i === 0 ? 'Start location' : i === stops.length - 1 ? 'Destination' : 'Via stop';
+    const isFirst = i === 0, isLast = i === stops.length - 1;
+    let markerContent;
+    if (isFirst) {
+      markerContent = `<svg width="12" height="12" viewBox="0 0 24 24" fill="#fff"><polygon points="12,2 22,20 12,14 2,20"/></svg>`;
+    } else if (isLast) {
+      markerContent = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="7" height="7" fill="#fff"/><rect x="8" y="1" width="7" height="7" fill="rgba(255,255,255,0.3)"/><rect x="1" y="8" width="7" height="7" fill="rgba(255,255,255,0.3)"/><rect x="8" y="8" width="7" height="7" fill="#fff"/></svg>`;
+    } else {
+      markerContent = String.fromCharCode(65 + i);
+    }
+    const ph = isFirst ? 'Start location' : isLast ? 'Destination' : 'Via stop';
     const rm = stops.length > 2 ? `<button class="remove-stop" onclick="removeStop(${s.id})">✕</button>` : '<div style="width:28px"></div>';
     const gpsClass = s.isGps ? ' gps-set' : '';
     const w = document.createElement('div'); w.className = 'stop-wrap';
     w.innerHTML = `<div class="stop-row">
-      <div class="stop-marker ${cls}">${letter}</div>
+      <div class="stop-marker ${cls}">${markerContent}</div>
       <input class="stop-input${gpsClass}" type="text" placeholder="${ph}" value="${esc(s.label)}" data-id="${s.id}" oninput="onInput(this)" onfocus="onStopFocus(this, ${s.id})">
       ${rm}</div><div class="suggestions" id="sg-${s.id}"></div>`;
     box.appendChild(w);
@@ -2205,11 +2214,22 @@ function drawRoute(route) {
   stops.forEach((s, i) => {
     const isFirst = i === 0, isLast = i === stops.length - 1;
     const color = isFirst ? '#22c55e' : isLast ? '#ff5c5c' : '#f59e0b';
-    const letter = String.fromCharCode(65 + i);
     const el = document.createElement('div');
+    let pinContent;
+    if (isFirst) {
+      // Start: arrow/chevron icon
+      pinContent = `<polygon points="15,6 22,22 15,17 8,22" fill="#fff"/>`;
+    } else if (isLast) {
+      // Destination: chequered flag
+      pinContent = `<rect x="7" y="7" width="4" height="4" fill="#fff"/><rect x="11" y="7" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="15" y="7" width="4" height="4" fill="#fff"/><rect x="19" y="7" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="7" y="11" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="11" y="11" width="4" height="4" fill="#fff"/><rect x="15" y="11" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="19" y="11" width="4" height="4" fill="#fff"/><rect x="7" y="15" width="4" height="4" fill="#fff"/><rect x="11" y="15" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="15" y="15" width="4" height="4" fill="#fff"/><rect x="19" y="15" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="7" y="19" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="11" y="19" width="4" height="4" fill="#fff"/><rect x="15" y="19" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="19" y="19" width="4" height="4" fill="#fff"/>`;
+    } else {
+      // Via: letter
+      const letter = String.fromCharCode(65 + i);
+      pinContent = `<text x="15" y="19" text-anchor="middle" fill="#fff" font-size="14" font-weight="bold" font-family="sans-serif">${letter}</text>`;
+    }
     el.innerHTML = `<svg width="30" height="40" viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg">
       <path d="M15 0C6.72 0 0 6.72 0 15c0 11.25 15 25 15 25s15-13.75 15-25C30 6.72 23.28 0 15 0z" fill="${color}" stroke="#fff" stroke-width="2"/>
-      <text x="15" y="19" text-anchor="middle" fill="#fff" font-size="14" font-weight="bold" font-family="sans-serif">${letter}</text></svg>`;
+      ${pinContent}</svg>`;
     el.style.cursor = 'pointer';
     const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
       .setLngLat([s.lng, s.lat]).addTo(map);
