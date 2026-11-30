@@ -262,13 +262,73 @@
   .rb-poi:active .rb-poi-label { display: block; }
   .rb-cam {
     position: absolute; left: 50%; transform: translateX(-50%);
-    width: 26px; height: 26px; background: #222;
-    border: 2px solid #ff3b30; border-radius: 50%;
+    width: 26px; height: 26px; background: #fff;
+    border: 3px solid #d4000f; border-radius: 50%;
     display: flex; align-items: center; justify-content: center;
     z-index: 2; cursor: pointer;
-    box-shadow: 0 0 6px rgba(255,59,48,0.5);
+    box-shadow: 0 0 6px rgba(212,0,15,0.5);
   }
-  .rb-cam svg { width: 14px; height: 14px; }
+  .rb-cam svg { width: 13px; height: 13px; }
+
+  /* Settings button */
+  #settingsBtn {
+    position: absolute; z-index: 500; left: 10px; bottom: 16px;
+    width: 50px; height: 50px;
+    background: rgba(40,44,55,0.9); border: none;
+    border-radius: 50%; color: #ccc; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+    -webkit-tap-highlight-color: transparent;
+  }
+  #settingsBtn svg { width: 22px; height: 22px; }
+
+  /* Settings panel */
+  #settingsPanel {
+    position: absolute; bottom: 0; left: 0; right: 0; z-index: 2000;
+    background: var(--panel-bg); color: var(--panel-text);
+    border-radius: 16px 16px 0 0;
+    padding: 16px 16px calc(16px + var(--safe-bottom));
+    transform: translateY(100%); transition: transform 0.3s ease;
+    box-shadow: 0 -4px 24px rgba(0,0,0,0.5);
+    max-height: 70vh; overflow-y: auto;
+  }
+  #settingsPanel.visible { transform: translateY(0); }
+  .settings-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 16px; padding-bottom: 10px; border-bottom: 1px solid var(--input-border);
+  }
+  .settings-header h3 { font-size: 16px; font-weight: 700; }
+  .settings-close {
+    width: 32px; height: 32px; border-radius: 50%; border: none;
+    background: var(--input-bg); color: var(--panel-text); cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px; line-height: 1;
+  }
+  .settings-section { margin-bottom: 16px; }
+  .settings-section-title { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; }
+  .setting-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+  .setting-row:last-child { border-bottom: none; }
+  .setting-label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .setting-label .s-icon { font-size: 18px; width: 24px; text-align: center; }
+  /* Toggle switch */
+  .toggle-switch {
+    position: relative; width: 44px; height: 24px; flex-shrink: 0;
+  }
+  .toggle-switch input { opacity: 0; width: 0; height: 0; }
+  .toggle-slider {
+    position: absolute; inset: 0; background: #3a4158; border-radius: 12px;
+    cursor: pointer; transition: background 0.2s;
+  }
+  .toggle-slider::before {
+    content: ''; position: absolute; left: 2px; top: 2px;
+    width: 20px; height: 20px; background: #fff; border-radius: 50%;
+    transition: transform 0.2s;
+  }
+  .toggle-switch input:checked + .toggle-slider { background: var(--accent); }
+  .toggle-switch input:checked + .toggle-slider::before { transform: translateX(20px); }
   /* Speed camera approach warning */
   #cameraWarning {
     position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%);
@@ -279,7 +339,7 @@
     backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   }
   #cameraWarning.visible { display: flex; }
-  .cam-warn-icon { width: 36px; height: 36px; flex-shrink: 0; }
+  .cam-warn-icon { width: 40px; height: 40px; flex-shrink: 0; border-radius: 50%; }
   .cam-warn-dist { font-size: 24px; font-weight: 900; color: #ff3b30; }
   .cam-warn-unit { font-size: 12px; font-weight: 700; color: rgba(255,255,255,0.6); }
   .rb-dist-label {
@@ -496,6 +556,45 @@
 </div>
 
 <button class="map-btn" id="viewToggle" onclick="toggle3D()">3D</button>
+
+<!-- Settings button -->
+<button id="settingsBtn" onclick="toggleSettings()">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+  </svg>
+</button>
+
+<!-- Settings panel -->
+<div id="settingsPanel">
+  <div class="settings-header">
+    <h3>Settings</h3>
+    <button class="settings-close" onclick="toggleSettings()">&times;</button>
+  </div>
+  <div class="settings-section">
+    <div class="settings-section-title">Route bar POIs</div>
+    <div class="setting-row">
+      <div class="setting-label"><span class="s-icon">⛽</span> Petrol stations</div>
+      <label class="toggle-switch"><input type="checkbox" id="showFuel" checked onchange="savePOISettings()"><span class="toggle-slider"></span></label>
+    </div>
+    <div class="setting-row">
+      <div class="setting-label"><span class="s-icon">🍔</span> Fast food</div>
+      <label class="toggle-switch"><input type="checkbox" id="showFastFood" checked onchange="savePOISettings()"><span class="toggle-slider"></span></label>
+    </div>
+    <div class="setting-row">
+      <div class="setting-label"><span class="s-icon">🍽️</span> Restaurants</div>
+      <label class="toggle-switch"><input type="checkbox" id="showRestaurant" checked onchange="savePOISettings()"><span class="toggle-slider"></span></label>
+    </div>
+    <div class="setting-row">
+      <div class="setting-label"><span class="s-icon">☕</span> Cafés</div>
+      <label class="toggle-switch"><input type="checkbox" id="showCafe" checked onchange="savePOISettings()"><span class="toggle-slider"></span></label>
+    </div>
+    <div class="setting-row">
+      <div class="setting-label"><span class="s-icon">📷</span> Speed cameras</div>
+      <label class="toggle-switch"><input type="checkbox" id="showCameras" checked onchange="savePOISettings()"><span class="toggle-slider"></span></label>
+    </div>
+  </div>
+</div>
+
 <div id="routeBar">
   <div class="rb-endpoint rb-dest"><svg width="14" height="14" viewBox="0 0 24 24" fill="#fff"><path d="M4 2v20M4 4h13l-3 4 3 4H4" stroke="#fff" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/><rect x="6" y="5" width="4" height="3" fill="#fff" opacity="0.9"/><rect x="10" y="5" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="6" y="8" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="10" y="8" width="4" height="3" fill="#fff" opacity="0.9"/></svg></div>
   <div class="rb-track" id="rbTrack">
@@ -540,10 +639,15 @@
 </div>
 
 <div id="cameraWarning">
-  <svg class="cam-warn-icon" viewBox="0 0 24 24" fill="none">
-    <rect x="2" y="6" width="16" height="12" rx="2" stroke="#ff3b30" stroke-width="2" fill="none"/>
-    <path d="M18 10l4-2v8l-4-2" stroke="#ff3b30" stroke-width="2" fill="none" stroke-linejoin="round"/>
-    <circle cx="10" cy="12" r="3" stroke="#ff3b30" stroke-width="1.5" fill="none"/>
+  <svg class="cam-warn-icon" viewBox="0 0 40 40" fill="none">
+    <circle cx="20" cy="20" r="19" fill="#fff"/>
+    <circle cx="20" cy="20" r="16" fill="#fff" stroke="#d4000f" stroke-width="5"/>
+    <rect x="12" y="14" width="13" height="10" rx="1.5" fill="#222"/>
+    <rect x="13.5" y="15.5" width="4.5" height="3" rx="0.5" fill="#555"/>
+    <circle cx="20" cy="20" r="3" fill="#444" stroke="#333" stroke-width="0.5"/>
+    <circle cx="20" cy="20" r="1.5" fill="#222"/>
+    <rect x="25" y="16" width="4" height="6" rx="0.5" fill="#222"/>
+    <rect x="17" y="11" width="3" height="3" rx="0.5" fill="#222"/>
   </svg>
   <div>
     <div class="cam-warn-dist" id="camWarnDist">--</div>
@@ -946,11 +1050,16 @@ function searchRoutePOIs() {
         // Add camera markers to the map
         routeCameras.forEach(cam => {
           const el = document.createElement('div');
-          el.style.cssText = 'width:28px;height:28px;background:#222;border:2px solid #ff3b30;border-radius:50%;display:flex;align-items:center;justify-content:center;box-shadow:0 0 8px rgba(255,59,48,0.5);cursor:pointer;';
-          el.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-            <rect x="2" y="6" width="16" height="12" rx="2" stroke="#ff3b30" stroke-width="2" fill="none"/>
-            <path d="M18 10l4-2v8l-4-2" stroke="#ff3b30" stroke-width="2" fill="none" stroke-linejoin="round"/>
-            <circle cx="10" cy="12" r="3" stroke="#ff3b30" stroke-width="1.5" fill="none"/>
+          el.style.cssText = 'width:32px;height:32px;cursor:pointer;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.4));';
+          el.innerHTML = `<svg width="32" height="32" viewBox="0 0 40 40" fill="none">
+            <circle cx="20" cy="20" r="19" fill="#fff"/>
+            <circle cx="20" cy="20" r="16" fill="#fff" stroke="#d4000f" stroke-width="5"/>
+            <rect x="12" y="14" width="13" height="10" rx="1.5" fill="#222"/>
+            <rect x="13.5" y="15.5" width="4.5" height="3" rx="0.5" fill="#555"/>
+            <circle cx="20" cy="20" r="3" fill="#444" stroke="#333" stroke-width="0.5"/>
+            <circle cx="20" cy="20" r="1.5" fill="#222"/>
+            <rect x="25" y="16" width="4" height="6" rx="0.5" fill="#222"/>
+            <rect x="17" y="11" width="3" height="3" rx="0.5" fill="#222"/>
           </svg>`;
           const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
             .setLngLat([cam.lng, cam.lat]).addTo(map);
@@ -977,6 +1086,8 @@ function renderRouteBar() {
   routePOIs.forEach(poi => {
     // Skip POIs that would overlap the start/dest endpoints
     if (poi.pct < 4 || poi.pct > 96) return;
+    // Skip if POI type is hidden in settings
+    if (!getPOISetting(poi.type)) return;
     const el = document.createElement('div');
     el.className = 'rb-poi';
     el.style.bottom = poi.pct + '%';
@@ -989,15 +1100,22 @@ function renderRouteBar() {
   });
 
   // Speed camera markers on route bar
+  const showCams = document.getElementById('showCameras');
   routeCameras.forEach(cam => {
     if (cam.pct < 4 || cam.pct > 96) return;
+    if (showCams && !showCams.checked) return;
     const el = document.createElement('div');
     el.className = 'rb-cam';
     el.style.bottom = cam.pct + '%';
-    el.innerHTML = `<svg viewBox="0 0 24 24" fill="none">
-      <rect x="2" y="6" width="16" height="12" rx="2" stroke="#ff3b30" stroke-width="2" fill="none"/>
-      <path d="M18 10l4-2v8l-4-2" stroke="#ff3b30" stroke-width="2" fill="none" stroke-linejoin="round"/>
-      <circle cx="10" cy="12" r="3" stroke="#ff3b30" stroke-width="1.5" fill="none"/>
+    el.innerHTML = `<svg viewBox="0 0 40 40" fill="none">
+      <circle cx="20" cy="20" r="19" fill="#fff"/>
+      <circle cx="20" cy="20" r="16" fill="#fff" stroke="#d4000f" stroke-width="5"/>
+      <rect x="12" y="14" width="13" height="10" rx="1.5" fill="#222"/>
+      <rect x="13.5" y="15.5" width="4.5" height="3" rx="0.5" fill="#555"/>
+      <circle cx="20" cy="20" r="3" fill="#444" stroke="#333" stroke-width="0.5"/>
+      <circle cx="20" cy="20" r="1.5" fill="#222"/>
+      <rect x="25" y="16" width="4" height="6" rx="0.5" fill="#222"/>
+      <rect x="17" y="11" width="3" height="3" rx="0.5" fill="#222"/>
     </svg>`;
     el.onclick = (e) => {
       e.stopPropagation();
@@ -1509,6 +1627,43 @@ function haversine(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
 }
 
+// ── Settings ──
+const poiSettingsKeys = ['showFuel', 'showFastFood', 'showRestaurant', 'showCafe', 'showCameras'];
+function loadPOISettings() {
+  try {
+    const saved = localStorage.getItem('poiSettings');
+    if (saved) {
+      const s = JSON.parse(saved);
+      poiSettingsKeys.forEach(k => {
+        const el = document.getElementById(k);
+        if (el && s[k] !== undefined) el.checked = s[k];
+      });
+    }
+  } catch(e) {}
+}
+function savePOISettings() {
+  const s = {};
+  poiSettingsKeys.forEach(k => {
+    const el = document.getElementById(k);
+    if (el) s[k] = el.checked;
+  });
+  try { localStorage.setItem('poiSettings', JSON.stringify(s)); } catch(e) {}
+  renderRouteBar();
+  // Show/hide camera map markers
+  const showCams = document.getElementById('showCameras').checked;
+  cameraMarkers.forEach(m => m.getElement().style.display = showCams ? '' : 'none');
+}
+function toggleSettings() {
+  document.getElementById('settingsPanel').classList.toggle('visible');
+}
+function getPOISetting(type) {
+  const map = { fuel: 'showFuel', fast_food: 'showFastFood', restaurant: 'showRestaurant', cafe: 'showCafe' };
+  const el = document.getElementById(map[type]);
+  return el ? el.checked : true;
+}
+// Load settings on startup
+document.addEventListener('DOMContentLoaded', loadPOISettings);
+
 // ── 3D / Nav ──
 function toggle3D() {
   is3D = !is3D;
@@ -1582,6 +1737,7 @@ function toggleNav() {
     document.getElementById('navBottomBar').classList.add('visible');
     document.getElementById('recentreBtn').style.display = 'none';
     document.getElementById('viewToggle').style.display = 'none';
+    document.getElementById('settingsBtn').style.display = 'none';
     is3D = true;
     document.getElementById('viewToggle').classList.add('active');
 
@@ -1622,6 +1778,7 @@ function toggleNav() {
     document.getElementById('summary').classList.add('visible');
     document.getElementById('recentreBtn').style.display = '';
     document.getElementById('viewToggle').style.display = '';
+    document.getElementById('settingsBtn').style.display = '';
     is3D = false;
     document.getElementById('viewToggle').classList.remove('active');
     map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
@@ -1909,6 +2066,7 @@ function clearRoute() {
     document.getElementById('laneGuidance').classList.remove('visible');
     document.getElementById('recentreBtn').style.display = '';
     document.getElementById('viewToggle').style.display = '';
+    document.getElementById('settingsBtn').style.display = '';
     removeNavMarker();
     userDragged = false;
     is3D = false;
@@ -2609,7 +2767,8 @@ function fmtTurnDist(m) {
 
 // ── Speed camera approach warning ──
 function updateCameraWarning(lat, lng) {
-  if (!routeCameras.length) {
+  const camToggle = document.getElementById('showCameras');
+  if (!routeCameras.length || (camToggle && !camToggle.checked)) {
     document.getElementById('cameraWarning').classList.remove('visible');
     return;
   }
