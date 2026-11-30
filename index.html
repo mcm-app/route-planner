@@ -588,6 +588,7 @@
     <div class="sum-stats">
       <div><div class="stat-val" id="sTime">—</div><div class="stat-lbl">duration</div></div>
       <div><div class="stat-val" id="sDist">—</div><div class="stat-lbl">distance</div></div>
+      <div id="sCamWrap" style="display:none"><div class="stat-val" id="sCamCount">0</div><div class="stat-lbl">📷 cameras</div></div>
     </div>
     <div class="sum-btns">
       <button id="navBtn" onclick="toggleNav()">▶ Drive</button>
@@ -832,154 +833,140 @@ function searchRoutePOIs() {
   const buf = 0.005;
   minLat -= buf; maxLat += buf; minLng -= buf; maxLng += buf;
 
-  const query = `[out:json][timeout:15];(
+  const query = `[out:json][timeout:25];(
     node["amenity"="fuel"](${minLat},${minLng},${maxLat},${maxLng});
     node["amenity"="fast_food"](${minLat},${minLng},${maxLat},${maxLng});
     node["amenity"="restaurant"](${minLat},${minLng},${maxLat},${maxLng});
     node["amenity"="cafe"](${minLat},${minLng},${maxLat},${maxLng});
-  );out body;`;
-
-  fetch('https://overpass-api.de/api/interpreter', {
-    method: 'POST',
-    body: 'data=' + encodeURIComponent(query)
-  })
-    .then(r => r.json())
-    .then(data => {
-      routePOIs = [];
-      const seen = new Set();
-
-      (data.elements || []).forEach(el => {
-        // Only include POIs within 200m of the route
-        let minDist = Infinity, nearestIdx = 0;
-        for (let i = 0; i < routeCoords.length; i += 3) {
-          const d = haversine(el.lat, el.lon, routeCoords[i][1], routeCoords[i][0]);
-          if (d < minDist) { minDist = d; nearestIdx = i; }
-        }
-        if (minDist > 200) return;
-
-        // Calculate distance along route to this point
-        let distAlong = 0;
-        for (let i = 1; i <= nearestIdx && i < routeCoords.length; i++) {
-          distAlong += haversine(routeCoords[i-1][1], routeCoords[i-1][0], routeCoords[i][1], routeCoords[i][0]);
-        }
-
-        const pct = totalRouteLength > 0 ? (distAlong / totalRouteLength) * 100 : 0;
-        const name = el.tags.name || el.tags.brand || '';
-        const type = el.tags.amenity;
-        const key = `${type}-${Math.round(pct)}`;
-
-        // Deduplicate by position on bar (don't stack icons)
-        if (seen.has(key)) return;
-        seen.add(key);
-
-        let icon = '🍔';
-        if (type === 'fuel') icon = '⛽';
-        else if (type === 'cafe') icon = '☕';
-        else if (type === 'restaurant') icon = '🍽️';
-
-        routePOIs.push({ lat: el.lat, lng: el.lon, name, type, icon, pct, distAlong });
-      });
-
-      // Sort by distance along route and limit to avoid overcrowding
-      routePOIs.sort((a, b) => a.distAlong - b.distAlong);
-
-      // Thin out: ensure min 4% gap between icons
-      const filtered = [];
-      let lastPct = -5;
-      routePOIs.forEach(p => {
-        if (p.pct - lastPct >= 4) {
-          filtered.push(p);
-          lastPct = p.pct;
-        }
-      });
-      routePOIs = filtered;
-
-      renderRouteBar();
-    })
-    .catch(err => {
-      console.warn('POI search failed:', err);
-      renderRouteBar(); // Show bar without POIs
-    });
-}
-
-// ── Speed camera search ──
-function searchSpeedCameras() {
-  if (!routeCoords || routeCoords.length < 2) return;
-
-  // Build bounding box from route coords (same as POI search)
-  let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
-  routeCoords.forEach(c => {
-    if (c[1] < minLat) minLat = c[1];
-    if (c[1] > maxLat) maxLat = c[1];
-    if (c[0] < minLng) minLng = c[0];
-    if (c[0] > maxLng) maxLng = c[0];
-  });
-  const buf = 0.003;
-  minLat -= buf; maxLat += buf; minLng -= buf; maxLng += buf;
-
-  const query = `[out:json][timeout:15];(
     node["highway"="speed_camera"](${minLat},${minLng},${maxLat},${maxLng});
     node["enforcement"="maxspeed"](${minLat},${minLng},${maxLat},${maxLng});
   );out body;`;
 
-  fetch('https://overpass-api.de/api/interpreter', {
-    method: 'POST',
-    body: 'data=' + encodeURIComponent(query)
-  })
-    .then(r => r.json())
-    .then(data => {
-      routeCameras = [];
-      // Remove old camera map markers
-      cameraMarkers.forEach(m => m.remove());
-      cameraMarkers.length = 0;
+  // Try multiple Overpass endpoints for reliability
+  const endpoints = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter'
+  ];
 
-      (data.elements || []).forEach(el => {
-        // Only include cameras within 50m of the route
-        let minDist = Infinity, nearestIdx = 0;
-        for (let i = 0; i < routeCoords.length; i += 3) {
-          const d = haversine(el.lat, el.lon, routeCoords[i][1], routeCoords[i][0]);
-          if (d < minDist) { minDist = d; nearestIdx = i; }
-        }
-        if (minDist > 50) return;
-
-        // Calculate distance along route
-        let distAlong = 0;
-        for (let i = 1; i <= nearestIdx && i < routeCoords.length; i++) {
-          distAlong += haversine(routeCoords[i-1][1], routeCoords[i-1][0], routeCoords[i][1], routeCoords[i][0]);
-        }
-
-        const pct = totalRouteLength > 0 ? (distAlong / totalRouteLength) * 100 : 0;
-        const maxspeed = el.tags && el.tags.maxspeed ? parseInt(el.tags.maxspeed) : null;
-        const direction = el.tags && el.tags.direction ? el.tags.direction : null;
-
-        routeCameras.push({
-          lat: el.lat, lng: el.lon,
-          maxspeed, direction, pct, distAlong, nearestIdx
-        });
-      });
-
-      routeCameras.sort((a, b) => a.distAlong - b.distAlong);
-
-      // Add camera markers to the map
-      routeCameras.forEach(cam => {
-        const el = document.createElement('div');
-        el.style.cssText = 'width:28px;height:28px;background:#222;border:2px solid #ff3b30;border-radius:50%;display:flex;align-items:center;justify-content:center;box-shadow:0 0 8px rgba(255,59,48,0.5);cursor:pointer;';
-        el.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-          <rect x="2" y="6" width="16" height="12" rx="2" stroke="#ff3b30" stroke-width="2" fill="none"/>
-          <path d="M18 10l4-2v8l-4-2" stroke="#ff3b30" stroke-width="2" fill="none" stroke-linejoin="round"/>
-          <circle cx="10" cy="12" r="3" stroke="#ff3b30" stroke-width="1.5" fill="none"/>
-        </svg>`;
-        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-          .setLngLat([cam.lng, cam.lat]).addTo(map);
-        cameraMarkers.push(marker);
-      });
-
-      // Re-render route bar to include cameras
+  function tryFetch(idx) {
+    if (idx >= endpoints.length) {
+      console.warn('All Overpass endpoints failed');
+      showToast('POI/camera search failed — Overpass servers unreachable');
       renderRouteBar();
+      return;
+    }
+    console.log(`POI+camera search via ${endpoints[idx]}...`);
+    fetch(endpoints[idx], {
+      method: 'POST',
+      body: 'data=' + encodeURIComponent(query)
     })
-    .catch(err => {
-      console.warn('Speed camera search failed:', err);
-    });
+      .then(r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
+      .then(data => {
+        routePOIs = [];
+        routeCameras = [];
+        cameraMarkers.forEach(m => m.remove());
+        cameraMarkers.length = 0;
+        const seen = new Set();
+
+        console.log(`Overpass returned ${(data.elements || []).length} elements`);
+
+        (data.elements || []).forEach(el => {
+          const isCamera = (el.tags && el.tags.highway === 'speed_camera') ||
+                           (el.tags && el.tags.enforcement === 'maxspeed');
+
+          // Cameras: 100m corridor; POIs: 200m corridor
+          const maxDist = isCamera ? 100 : 200;
+
+          let minDist = Infinity, nearestIdx = 0;
+          for (let i = 0; i < routeCoords.length; i += 3) {
+            const d = haversine(el.lat, el.lon, routeCoords[i][1], routeCoords[i][0]);
+            if (d < minDist) { minDist = d; nearestIdx = i; }
+          }
+          if (minDist > maxDist) return;
+
+          // Calculate distance along route to this point
+          let distAlong = 0;
+          for (let i = 1; i <= nearestIdx && i < routeCoords.length; i++) {
+            distAlong += haversine(routeCoords[i-1][1], routeCoords[i-1][0], routeCoords[i][1], routeCoords[i][0]);
+          }
+
+          const pct = totalRouteLength > 0 ? (distAlong / totalRouteLength) * 100 : 0;
+
+          if (isCamera) {
+            const maxspeed = el.tags.maxspeed ? parseInt(el.tags.maxspeed) : null;
+            routeCameras.push({
+              lat: el.lat, lng: el.lon,
+              maxspeed, pct, distAlong, nearestIdx
+            });
+          } else {
+            const name = el.tags.name || el.tags.brand || '';
+            const type = el.tags.amenity;
+            const key = `${type}-${Math.round(pct)}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+
+            let icon = '🍔';
+            if (type === 'fuel') icon = '⛽';
+            else if (type === 'cafe') icon = '☕';
+            else if (type === 'restaurant') icon = '🍽️';
+
+            routePOIs.push({ lat: el.lat, lng: el.lon, name, type, icon, pct, distAlong });
+          }
+        });
+
+        // Sort and thin POIs
+        routePOIs.sort((a, b) => a.distAlong - b.distAlong);
+        const filtered = [];
+        let lastPct = -5;
+        routePOIs.forEach(p => {
+          if (p.pct - lastPct >= 4) {
+            filtered.push(p);
+            lastPct = p.pct;
+          }
+        });
+        routePOIs = filtered;
+
+        // Sort cameras
+        routeCameras.sort((a, b) => a.distAlong - b.distAlong);
+
+        console.log(`POIs on route: ${routePOIs.length}, Speed cameras on route: ${routeCameras.length}`);
+
+        // Update camera count in summary
+        const camWrap = document.getElementById('sCamWrap');
+        document.getElementById('sCamCount').textContent = routeCameras.length;
+        camWrap.style.display = '';
+
+        // Brief toast so user can see status on mobile
+        showToast(`Found ${routePOIs.length} POIs, ${routeCameras.length} speed cameras`);
+
+        // Add camera markers to the map
+        routeCameras.forEach(cam => {
+          const el = document.createElement('div');
+          el.style.cssText = 'width:28px;height:28px;background:#222;border:2px solid #ff3b30;border-radius:50%;display:flex;align-items:center;justify-content:center;box-shadow:0 0 8px rgba(255,59,48,0.5);cursor:pointer;';
+          el.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <rect x="2" y="6" width="16" height="12" rx="2" stroke="#ff3b30" stroke-width="2" fill="none"/>
+            <path d="M18 10l4-2v8l-4-2" stroke="#ff3b30" stroke-width="2" fill="none" stroke-linejoin="round"/>
+            <circle cx="10" cy="12" r="3" stroke="#ff3b30" stroke-width="1.5" fill="none"/>
+          </svg>`;
+          const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+            .setLngLat([cam.lng, cam.lat]).addTo(map);
+          cameraMarkers.push(marker);
+        });
+
+        renderRouteBar();
+      })
+      .catch(err => {
+        console.warn(`Overpass endpoint ${endpoints[idx]} failed:`, err);
+        showToast(`Trying backup server... (${idx + 1}/${endpoints.length})`);
+        tryFetch(idx + 1);
+      });
+  }
+
+  tryFetch(0);
 }
 
 function renderRouteBar() {
@@ -2406,7 +2393,6 @@ function drawRoute(route) {
 
   // Search for POIs and speed cameras along route
   searchRoutePOIs();
-  searchSpeedCameras();
 
   // Directions list
   const dirList = document.getElementById('dirList');
@@ -2469,6 +2455,21 @@ function buildInstruction(step) {
 
 function bearingDir(b) {
   return ['north','NE','east','SE','south','SW','west','NW'][Math.round(b/45) % 8];
+}
+
+// ── Toast notification ──
+function showToast(msg) {
+  let t = document.getElementById('toastMsg');
+  if (!t) {
+    t = document.createElement('div');
+    t.id = 'toastMsg';
+    t.style.cssText = 'position:fixed;bottom:60px;left:50%;transform:translateX(-50%);z-index:9999;background:rgba(30,35,50,0.92);color:#fff;padding:8px 16px;border-radius:8px;font-size:12px;font-weight:600;pointer-events:none;opacity:0;transition:opacity 0.3s;white-space:nowrap;max-width:90vw;overflow:hidden;text-overflow:ellipsis;box-shadow:0 2px 12px rgba(0,0,0,0.4);';
+    document.body.appendChild(t);
+  }
+  t.textContent = msg;
+  t.style.opacity = '1';
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => { t.style.opacity = '0'; }, 3000);
 }
 
 function fmtDur(s) {
