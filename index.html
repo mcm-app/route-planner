@@ -243,14 +243,14 @@
   }
   .rb-poi {
     position: absolute; left: 50%; transform: translateX(-50%);
-    width: 24px; height: 24px; background: var(--panel-bg);
-    border: 1px solid var(--input-border); border-radius: 6px;
+    width: 32px; height: 32px; background: var(--panel-bg);
+    border: 1.5px solid var(--input-border); border-radius: 8px;
     display: flex; align-items: center; justify-content: center;
-    font-size: 12px; cursor: pointer; z-index: 1;
+    font-size: 16px; cursor: pointer; z-index: 1;
     box-shadow: 0 1px 4px rgba(0,0,0,0.3);
   }
   .rb-poi-label {
-    position: absolute; right: 32px; top: 50%; transform: translateY(-50%);
+    position: absolute; right: 40px; top: 50%; transform: translateY(-50%);
     background: var(--panel-bg); color: var(--panel-text);
     font-size: 10px; padding: 3px 6px; border-radius: 4px;
     white-space: nowrap; display: none;
@@ -1031,6 +1031,7 @@ const GPS_TIMEOUT = 5000;
 const OFF_ROUTE_DIST = 50;
 let offRouteCount = 0;
 let isRerouting = false;
+let turnHighlightStepIdx = -1; // Route index of the currently highlighted turn
 let currentNavZoom = 16;
 let targetNavZoom = 16;
 let lastEaseTime = 0;
@@ -1073,7 +1074,7 @@ function onGps(pos) {
     updateRouteBarPosition(snappedLat, snappedLng);
 
     clearInterval(deadReckonTimer);
-    deadReckonTimer = setInterval(deadReckon, 1000);
+    deadReckonTimer = setInterval(deadReckon, 200);
   } else {
     showUserDot(currentLat, currentLng);
 
@@ -1100,6 +1101,7 @@ function snapToRoute(lat, lng) {
   }
 
   if (bestIdx >= snappedIdx) snappedIdx = bestIdx;
+  interpFraction = 0; // Reset interpolation on GPS snap
 
   snappedLat = routeCoords[snappedIdx][1];
   snappedLng = routeCoords[snappedIdx][0];
@@ -1138,11 +1140,14 @@ function moveMapNav(lat, lng) {
       const t = Math.max(0, Math.min(1, 1 - (upcoming.dist - ZOOM_MAX_DIST) / (ZOOM_START_DIST - ZOOM_MAX_DIST)));
       targetNavZoom = NAV_ZOOM_DEFAULT + (NAV_ZOOM_CLOSE - NAV_ZOOM_DEFAULT) * t;
       showTurnHighlight(upcoming.step);
-    } else {
+    } else if (turnHighlightStepIdx >= 0 && snappedIdx > turnHighlightStepIdx + 5) {
+      // Only hide turn markers AFTER the turn has been passed (snappedIdx beyond it)
       hideTurnHighlight();
     }
 
-    if (upcoming && upcoming.dist < 2000) {
+    // Speed-dependent turn popup distance: show ~15s before turn, min 150m, max 2000m
+    const showDist = Math.max(150, Math.min(2000, currentSpeed * 15));
+    if (upcoming && upcoming.dist < showDist) {
       // Show the main turn popup
       const s = upcoming.step;
       const d = fmtTurnDist(upcoming.dist);
@@ -1222,30 +1227,61 @@ function showUserDot(lat, lng) {
   }
 }
 
+// Smooth interpolation — runs every 200ms to keep arrow moving between GPS updates
+let interpFraction = 0; // fractional position within current segment
 function deadReckon() {
-  if (!isNav || !routeCoords || currentSpeed < 1) return;
-  const timeSinceGps = Date.now() - lastGpsTime;
-  if (timeSinceGps < GPS_TIMEOUT) return;
+  if (!isNav || !routeCoords || currentSpeed < 0.5) return;
 
-  let distToMove = currentSpeed * 1;
+  // Distance to advance in 0.2 seconds at current speed
+  let distToMove = currentSpeed * 0.2;
   let idx = snappedIdx;
+  let frac = interpFraction;
 
+  // Start from fractional position within the current segment
+  if (idx < routeCoords.length - 1) {
+    const segDist = haversine(
+      routeCoords[idx][1], routeCoords[idx][0],
+      routeCoords[idx + 1][1], routeCoords[idx + 1][0]
+    );
+    const remaining = segDist * (1 - frac);
+    if (distToMove >= remaining) {
+      distToMove -= remaining;
+      idx++;
+      frac = 0;
+    } else {
+      frac += (segDist > 0 ? distToMove / segDist : 0);
+      distToMove = 0;
+    }
+  }
+
+  // Continue along subsequent segments
   while (distToMove > 0 && idx < routeCoords.length - 1) {
     const segDist = haversine(
       routeCoords[idx][1], routeCoords[idx][0],
       routeCoords[idx + 1][1], routeCoords[idx + 1][0]
     );
+    if (segDist === 0) { idx++; continue; }
     if (distToMove >= segDist) {
       distToMove -= segDist;
       idx++;
+      frac = 0;
     } else {
-      break;
+      frac = distToMove / segDist;
+      distToMove = 0;
     }
   }
 
   snappedIdx = idx;
-  snappedLat = routeCoords[snappedIdx][1];
-  snappedLng = routeCoords[snappedIdx][0];
+  interpFraction = frac;
+
+  // Interpolate position within the segment for smooth movement
+  if (idx < routeCoords.length - 1 && frac > 0) {
+    snappedLng = routeCoords[idx][0] + (routeCoords[idx + 1][0] - routeCoords[idx][0]) * frac;
+    snappedLat = routeCoords[idx][1] + (routeCoords[idx + 1][1] - routeCoords[idx][1]) * frac;
+  } else {
+    snappedLat = routeCoords[Math.min(idx, routeCoords.length - 1)][1];
+    snappedLng = routeCoords[Math.min(idx, routeCoords.length - 1)][0];
+  }
 
   if (snappedIdx < routeCoords.length - 1) {
     currentBearing = calcBearing(
@@ -1403,7 +1439,8 @@ function toggleNav() {
     if (!isLocating) startGps();
     requestWakeLock();
     userDragged = false;
-    deadReckonTimer = setInterval(deadReckon, 1000);
+    interpFraction = 0;
+    deadReckonTimer = setInterval(deadReckon, 200);
     btn.textContent = '■ Stop';
     btn.classList.add('active');
     document.getElementById('topPanel').classList.remove('collapsed');
@@ -1563,10 +1600,12 @@ function showTurnHighlight(step) {
   }
 
   turnHighlightActive = true;
+  turnHighlightStepIdx = bestIdx; // Track which route index this highlight is for
 }
 
 function hideTurnHighlight() {
   if (!turnHighlightActive) return;
+  turnHighlightStepIdx = -1;
   if (map.getSource('turn-highlight')) {
     map.getSource('turn-highlight').setData({
       type: 'Feature',
@@ -1580,6 +1619,114 @@ function hideTurnHighlight() {
     });
   }
   turnHighlightActive = false;
+}
+
+// ── Auto-reroute when off route ──
+async function autoReroute() {
+  if (isRerouting || currentLat === null) return;
+  isRerouting = true;
+  console.log('Auto-rerouting from current position...');
+
+  try {
+    const ttKey = getTTKey();
+    if (!ttKey) { isRerouting = false; return; }
+
+    // Build remaining destination: use the last stop as final destination
+    // Find any intermediate stops not yet passed
+    const remainingStops = [];
+    for (let i = 1; i < stops.length; i++) {
+      if (stops[i].lat === null) continue;
+      // Check if this stop has been passed by comparing to snappedIdx
+      const stopDist = haversine(currentLat, currentLng, stops[i].lat, stops[i].lng);
+      // If stop is > 100m away from current position, consider it still ahead
+      if (stopDist > 100 || i === stops.length - 1) {
+        remainingStops.push(stops[i]);
+      }
+    }
+
+    if (remainingStops.length === 0) { isRerouting = false; return; }
+
+    // Build coordinates: current position : remaining stops
+    const coords = `${currentLat},${currentLng}:` + remainingStops.map(s => `${s.lat},${s.lng}`).join(':');
+
+    // Build avoid list same as original
+    const avoids = [];
+    document.querySelectorAll('.chip.active[data-ex]').forEach(c => {
+      const ex = c.dataset.ex;
+      if (ex === 'toll') avoids.push('tollRoads');
+      if (ex === 'motorway') avoids.push('motorways');
+      if (ex === 'ferry') avoids.push('ferries');
+    });
+
+    let url = `https://api.tomtom.com/routing/1/calculateRoute/${coords}/json?key=${ttKey}`;
+    url += '&traffic=true&travelMode=car&routeType=fastest';
+    url += '&instructionsType=text&language=en-GB';
+    url += '&routeRepresentation=polyline&maxAlternatives=0';
+    url += '&sectionType=speedLimit&sectionType=lanes';
+    if (avoids.length) url += '&avoid=' + avoids.join(',');
+
+    const resp = await fetch(url);
+    const data = await resp.json();
+
+    if (!data.routes || !data.routes.length) {
+      console.warn('Reroute failed: no route found');
+      isRerouting = false;
+      return;
+    }
+
+    const ttRoute = data.routes[0];
+    const route = convertTTRoute(ttRoute);
+
+    // Extract speed limits
+    speedLimits = [];
+    if (ttRoute.sections) {
+      ttRoute.sections.forEach(sec => {
+        if (sec.sectionType === 'SPEED_LIMIT') {
+          const limit = sec.maxSpeedLimitInKmh || sec.speedLimitInKmh;
+          if (limit && limit > 0) {
+            speedLimits.push({
+              startIdx: sec.startPointIndex != null ? sec.startPointIndex : 0,
+              endIdx: sec.endPointIndex != null ? sec.endPointIndex : 0,
+              limit: limit
+            });
+          }
+        }
+      });
+      speedLimits.sort((a, b) => a.startIdx - b.startIdx);
+    }
+
+    // Extract lane sections
+    laneSections = [];
+    if (ttRoute.sections) {
+      ttRoute.sections.forEach(sec => {
+        if (sec.sectionType === 'LANES' && sec.lanes) {
+          laneSections.push({
+            startIdx: sec.startPointIndex || 0,
+            endIdx: sec.endPointIndex || 0,
+            lanes: sec.lanes.map(l => ({
+              directions: l.directions || [],
+              follow: l.follow || false
+            }))
+          });
+        }
+      });
+    }
+
+    // Silently redraw the route
+    drawRoute(route);
+
+    // Reset navigation state
+    snappedIdx = 0;
+    interpFraction = 0;
+    offRouteCount = 0;
+    hideTurnHighlight();
+
+    console.log('Reroute complete');
+  } catch (e) {
+    console.error('Reroute error:', e);
+  }
+
+  isRerouting = false;
 }
 
 // ── Clear route ──
