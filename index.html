@@ -923,24 +923,134 @@ function updateSpeedDisplay() {
   }
 }
 
-// ── Route bar POI search ──
+// ── Route bar POI search (TomTom Along Route Search + Overpass cameras) ──
 function searchRoutePOIs() {
   if (!routeCoords || routeCoords.length < 2) return;
+  const ttKey = getTTKey();
+  if (!ttKey) { renderRouteBar(); return; }
 
-  // Sample points along route every ~5km for the Overpass query
-  const samplePts = [];
-  let accDist = 0;
-  samplePts.push(routeCoords[0]);
-  for (let i = 1; i < routeCoords.length; i++) {
-    accDist += haversine(routeCoords[i-1][1], routeCoords[i-1][0], routeCoords[i][1], routeCoords[i][0]);
-    if (accDist > 5000) {
-      samplePts.push(routeCoords[i]);
-      accDist = 0;
-    }
+  // Sample ~50 points from route for TomTom Along Route Search body
+  const step = Math.max(1, Math.floor(routeCoords.length / 50));
+  const routePoints = [];
+  for (let i = 0; i < routeCoords.length; i += step) {
+    routePoints.push({ lat: routeCoords[i][1], lon: routeCoords[i][0] });
   }
-  samplePts.push(routeCoords[routeCoords.length - 1]);
+  // Always include last point
+  const last = routeCoords[routeCoords.length - 1];
+  if (routePoints[routePoints.length - 1].lat !== last[1] || routePoints[routePoints.length - 1].lon !== last[0]) {
+    routePoints.push({ lat: last[1], lon: last[0] });
+  }
 
-  // Build a bounding box from route coords
+  console.log(`TomTom Along Route Search with ${routePoints.length} route points`);
+
+  // Helper: find nearest route index and distAlong for a lat/lon
+  function findRoutePosition(lat, lon) {
+    let minDist = Infinity, nearestIdx = 0;
+    for (let i = 0; i < routeCoords.length; i += 3) {
+      const d = haversine(lat, lon, routeCoords[i][1], routeCoords[i][0]);
+      if (d < minDist) { minDist = d; nearestIdx = i; }
+    }
+    let distAlong = 0;
+    for (let i = 1; i <= nearestIdx && i < routeCoords.length; i++) {
+      distAlong += haversine(routeCoords[i-1][1], routeCoords[i-1][0], routeCoords[i][1], routeCoords[i][0]);
+    }
+    const pct = totalRouteLength > 0 ? (distAlong / totalRouteLength) * 100 : 0;
+    return { minDist, nearestIdx, distAlong, pct };
+  }
+
+  // TomTom Along Route Search for POIs
+  // Categories: 7311=Petrol Station, 7315=Restaurant (inc fast food), 9376=Café/Pub
+  const searchUrl = `https://api.tomtom.com/search/2/searchAlongRoute/.json?key=${ttKey}&maxDetourTime=600&limit=20&categorySet=7311,7315,9376&spreadingMode=auto`;
+  const body = JSON.stringify({ route: { points: routePoints } });
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+  fetch(searchUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: body,
+    signal: controller.signal
+  })
+  .then(r => {
+    clearTimeout(timeoutId);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  })
+  .then(data => {
+    routePOIs = [];
+    const seen = new Set();
+    const results = data.results || [];
+    console.log(`TomTom returned ${results.length} POI results`);
+
+    results.forEach(res => {
+      const lat = res.position.lat;
+      const lon = res.position.lon;
+      const name = (res.poi && res.poi.name) || '';
+      const classifications = (res.poi && res.poi.classifications) || [];
+      const catCode = classifications.length > 0 ? classifications[0].code : '';
+
+      // Map TomTom category to our type/icon
+      let type, icon;
+      if (catCode === 'PETROL_STATION') {
+        type = 'fuel'; icon = '⛽';
+      } else if (catCode === 'CAFE_PUB') {
+        type = 'cafe'; icon = '☕';
+      } else if (catCode === 'RESTAURANT') {
+        // Check subcategories for fast food
+        const names = classifications[0].names || [];
+        const isFastFood = names.some(n => (n.name || '').toLowerCase().includes('fast food'));
+        type = isFastFood ? 'fast_food' : 'restaurant';
+        icon = isFastFood ? '🍔' : '🍽️';
+      } else {
+        type = 'restaurant'; icon = '🍽️';
+      }
+
+      const { minDist, nearestIdx, distAlong, pct } = findRoutePosition(lat, lon);
+      // Filter out POIs too far from route (200m corridor)
+      if (minDist > 500) return;
+
+      const key = `${type}-${Math.round(pct)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+
+      routePOIs.push({ lat, lng: lon, name, type, icon, pct, distAlong });
+    });
+
+    // Sort and thin POIs (4% spacing minimum)
+    routePOIs.sort((a, b) => a.distAlong - b.distAlong);
+    const filtered = [];
+    let lastPct = -5;
+    routePOIs.forEach(p => {
+      if (p.pct - lastPct >= 4) {
+        filtered.push(p);
+        lastPct = p.pct;
+      }
+    });
+    routePOIs = filtered;
+
+    console.log(`POIs on route: ${routePOIs.length}`);
+    showToast(`Found ${routePOIs.length} POIs along route`);
+    renderRouteBar();
+
+    // Now try Overpass for speed cameras (optional — silent failure)
+    searchRouteCameras();
+  })
+  .catch(err => {
+    clearTimeout(timeoutId);
+    console.warn('TomTom Along Route Search failed:', err);
+    showToast('POI search failed — check API key or connection');
+    renderRouteBar();
+    // Still try cameras
+    searchRouteCameras();
+  });
+}
+
+// ── Speed camera search via Overpass (optional, silent failure) ──
+function searchRouteCameras() {
+  if (!routeCoords || routeCoords.length < 2) return;
+
+  // Build bounding box from route
   let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
   routeCoords.forEach(c => {
     if (c[1] < minLat) minLat = c[1];
@@ -948,123 +1058,69 @@ function searchRoutePOIs() {
     if (c[0] < minLng) minLng = c[0];
     if (c[0] > maxLng) maxLng = c[0];
   });
-  // Add buffer
   const buf = 0.005;
   minLat -= buf; maxLat += buf; minLng -= buf; maxLng += buf;
 
-  const query = `[out:json][timeout:25];(
-    node["amenity"="fuel"](${minLat},${minLng},${maxLat},${maxLng});
-    node["amenity"="fast_food"](${minLat},${minLng},${maxLat},${maxLng});
-    node["amenity"="restaurant"](${minLat},${minLng},${maxLat},${maxLng});
-    node["amenity"="cafe"](${minLat},${minLng},${maxLat},${maxLng});
+  const query = `[out:json][timeout:15];(
     node["highway"="speed_camera"](${minLat},${minLng},${maxLat},${maxLng});
     node["enforcement"="maxspeed"](${minLat},${minLng},${maxLat},${maxLng});
   );out body;`;
 
-  // Try multiple Overpass endpoints (GET to avoid CORS preflight)
   const endpoints = [
     'https://overpass.private.coffee/api/interpreter',
     'https://overpass-api.de/api/interpreter',
     'https://overpass.osm.jp/api/interpreter'
   ];
 
-  function tryFetch(idx) {
+  function tryCameraFetch(idx) {
     if (idx >= endpoints.length) {
-      console.warn('All Overpass endpoints failed');
-      showToast('POI/camera search failed — Overpass servers unreachable');
-      renderRouteBar();
+      console.log('Camera search: all Overpass endpoints failed (silent)');
+      // Update camera count to 0
+      document.getElementById('sCamCount').textContent = '0';
+      document.getElementById('sCamWrap').style.display = '';
       return;
     }
-    console.log(`POI+camera search via ${endpoints[idx]}...`);
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    const tid = setTimeout(() => controller.abort(), 10000);
     const url = endpoints[idx] + '?data=' + encodeURIComponent(query);
-    fetch(url, {
-      mode: 'cors',
-      signal: controller.signal
-    })
-      .then(r => {
-        clearTimeout(timeoutId);
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
+    fetch(url, { mode: 'cors', signal: controller.signal })
+      .then(r => { clearTimeout(tid); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then(data => {
-        routePOIs = [];
         routeCameras = [];
         cameraMarkers.forEach(m => m.remove());
         cameraMarkers.length = 0;
-        const seen = new Set();
-
-        console.log(`Overpass returned ${(data.elements || []).length} elements`);
 
         (data.elements || []).forEach(el => {
           const isCamera = (el.tags && el.tags.highway === 'speed_camera') ||
                            (el.tags && el.tags.enforcement === 'maxspeed');
-
-          // Cameras: 100m corridor; POIs: 200m corridor
-          const maxDist = isCamera ? 100 : 200;
+          if (!isCamera) return;
 
           let minDist = Infinity, nearestIdx = 0;
           for (let i = 0; i < routeCoords.length; i += 3) {
             const d = haversine(el.lat, el.lon, routeCoords[i][1], routeCoords[i][0]);
             if (d < minDist) { minDist = d; nearestIdx = i; }
           }
-          if (minDist > maxDist) return;
+          if (minDist > 100) return;
 
-          // Calculate distance along route to this point
           let distAlong = 0;
           for (let i = 1; i <= nearestIdx && i < routeCoords.length; i++) {
             distAlong += haversine(routeCoords[i-1][1], routeCoords[i-1][0], routeCoords[i][1], routeCoords[i][0]);
           }
-
           const pct = totalRouteLength > 0 ? (distAlong / totalRouteLength) * 100 : 0;
-
-          if (isCamera) {
-            const maxspeed = el.tags.maxspeed ? parseInt(el.tags.maxspeed) : null;
-            routeCameras.push({
-              lat: el.lat, lng: el.lon,
-              maxspeed, pct, distAlong, nearestIdx
-            });
-          } else {
-            const name = el.tags.name || el.tags.brand || '';
-            const type = el.tags.amenity;
-            const key = `${type}-${Math.round(pct)}`;
-            if (seen.has(key)) return;
-            seen.add(key);
-
-            let icon = '🍔';
-            if (type === 'fuel') icon = '⛽';
-            else if (type === 'cafe') icon = '☕';
-            else if (type === 'restaurant') icon = '🍽️';
-
-            routePOIs.push({ lat: el.lat, lng: el.lon, name, type, icon, pct, distAlong });
-          }
+          const maxspeed = el.tags.maxspeed ? parseInt(el.tags.maxspeed) : null;
+          routeCameras.push({ lat: el.lat, lng: el.lon, maxspeed, pct, distAlong, nearestIdx });
         });
 
-        // Sort and thin POIs
-        routePOIs.sort((a, b) => a.distAlong - b.distAlong);
-        const filtered = [];
-        let lastPct = -5;
-        routePOIs.forEach(p => {
-          if (p.pct - lastPct >= 4) {
-            filtered.push(p);
-            lastPct = p.pct;
-          }
-        });
-        routePOIs = filtered;
-
-        // Sort cameras
         routeCameras.sort((a, b) => a.distAlong - b.distAlong);
-
-        console.log(`POIs on route: ${routePOIs.length}, Speed cameras on route: ${routeCameras.length}`);
+        console.log(`Speed cameras on route: ${routeCameras.length}`);
 
         // Update camera count in summary
-        const camWrap = document.getElementById('sCamWrap');
         document.getElementById('sCamCount').textContent = routeCameras.length;
-        camWrap.style.display = '';
+        document.getElementById('sCamWrap').style.display = '';
 
-        // Brief toast so user can see status on mobile
-        showToast(`Found ${routePOIs.length} POIs, ${routeCameras.length} speed cameras`);
+        if (routeCameras.length > 0) {
+          showToast(`Found ${routeCameras.length} speed cameras`);
+        }
 
         // Add camera markers to the map
         routeCameras.forEach(cam => {
@@ -1088,14 +1144,13 @@ function searchRoutePOIs() {
         renderRouteBar();
       })
       .catch(err => {
-        clearTimeout(timeoutId);
-        console.warn(`Overpass endpoint ${endpoints[idx]} failed:`, err);
-        showToast(`Trying backup server... (${idx + 1}/${endpoints.length})`);
-        tryFetch(idx + 1);
+        clearTimeout(tid);
+        console.log(`Camera Overpass ${endpoints[idx]} failed (silent):`, err.message);
+        tryCameraFetch(idx + 1);
       });
   }
 
-  tryFetch(0);
+  tryCameraFetch(0);
 }
 
 function renderRouteBar() {
