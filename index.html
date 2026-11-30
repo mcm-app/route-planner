@@ -142,14 +142,14 @@
   }
   #navBottomBar.visible { display: flex; }
   .nav-circ-btn {
-    width: 52px; height: 52px; border-radius: 50%;
+    width: 60px; height: 60px; border-radius: 50%;
     background: rgba(40,44,55,0.85); border: none;
     color: #ccc; cursor: pointer;
     display: flex; align-items: center; justify-content: center;
     box-shadow: 0 2px 10px rgba(0,0,0,0.5);
     -webkit-tap-highlight-color: transparent;
   }
-  .nav-circ-btn svg { width: 22px; height: 22px; }
+  .nav-circ-btn svg { width: 28px; height: 28px; }
   .nav-circ-btn.stop-btn { background: rgba(180,40,40,0.85); color: #fff; }
 
   /* ── Nav chevron marker — NO transitions ── */
@@ -756,14 +756,16 @@ const map = new maplibregl.Map({
 
 map.addControl(new maplibregl.NavigationControl({ showCompass: true, showZoom: true }), 'bottom-left');
 
-// Add traffic overlay on top of everything
+// Add traffic overlay BELOW route layers so the route line is always visible
 function ensureTrafficLayer() {
   if (map.getLayer('traffic-flow')) map.removeLayer('traffic-flow');
+  // Insert below route-outline if it exists, otherwise just add
+  const beforeLayer = map.getLayer('route-outline') ? 'route-outline' : undefined;
   map.addLayer({
     id: 'traffic-flow', type: 'raster', source: 'tomtom-traffic',
     minzoom: 8, maxzoom: 22,
-    paint: { 'raster-opacity': 0.75 }
-  });
+    paint: { 'raster-opacity': 0.65 }
+  }, beforeLayer);
 }
 
 // Create chevron arrow image for route direction
@@ -814,6 +816,9 @@ map.on('click', () => {
     closePoiPopup();
     return;
   }
+  // During navigation, map taps should NOT toggle the summary panel
+  // (vibrations and accidental touches were causing it to keep appearing)
+  if (isNav) return;
   if (!hasRoute) return;
   document.getElementById('summary').classList.toggle('visible');
 });
@@ -1590,8 +1595,10 @@ function onGps(pos) {
 }
 
 function snapToRoute(lat, lng) {
-  const searchStart = Math.max(0, snappedIdx - 2);
-  const searchEnd = Math.min(routeCoords.length - 1, snappedIdx + 80);
+  // Search forward from current position (never backward — prevents jumping back)
+  // Also look slightly behind in case dead reckoning overshot, but clamp to current
+  const searchStart = snappedIdx;
+  const searchEnd = Math.min(routeCoords.length - 1, snappedIdx + 100);
 
   let bestDist = Infinity, bestIdx = snappedIdx;
   for (let i = searchStart; i <= searchEnd; i++) {
@@ -1599,11 +1606,45 @@ function snapToRoute(lat, lng) {
     if (d < bestDist) { bestDist = d; bestIdx = i; }
   }
 
-  if (bestIdx >= snappedIdx) snappedIdx = bestIdx;
-  interpFraction = 0; // Reset interpolation on GPS snap
+  // Also check if GPS is behind dead-reckoned position (overshot) — allow pulling
+  // back up to 5 indices, but only if GPS point is much closer to that point
+  const behindStart = Math.max(0, snappedIdx - 5);
+  let behindDist = Infinity, behindIdx = snappedIdx;
+  for (let i = behindStart; i < snappedIdx; i++) {
+    const d = haversine(lat, lng, routeCoords[i][1], routeCoords[i][0]);
+    if (d < behindDist) { behindDist = d; behindIdx = i; }
+  }
+  // Only snap backward if GPS is significantly closer (< 15m) to a behind point
+  // AND the forward best is far (> 30m) — this means dead reckoning overshot
+  if (behindDist < 15 && bestDist > 30 && behindIdx < snappedIdx) {
+    bestIdx = behindIdx;
+    bestDist = behindDist;
+  }
 
-  snappedLat = routeCoords[snappedIdx][1];
-  snappedLng = routeCoords[snappedIdx][0];
+  snappedIdx = bestIdx;
+
+  // Interpolate to the nearest point on the segment for sub-segment accuracy
+  if (bestIdx < routeCoords.length - 1) {
+    const ax = routeCoords[bestIdx][0], ay = routeCoords[bestIdx][1];
+    const bx = routeCoords[bestIdx + 1][0], by = routeCoords[bestIdx + 1][1];
+    const dx = bx - ax, dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq > 0) {
+      const t = Math.max(0, Math.min(1, ((lng - ax) * dx + (lat - ay) * dy) / lenSq));
+      interpFraction = t;
+      snappedLng = ax + t * dx;
+      snappedLat = ay + t * dy;
+    } else {
+      interpFraction = 0;
+      snappedLat = ay;
+      snappedLng = ax;
+    }
+  } else {
+    interpFraction = 0;
+    snappedLat = routeCoords[bestIdx][1];
+    snappedLng = routeCoords[bestIdx][0];
+  }
+
   return bestDist;
 }
 
@@ -1622,15 +1663,22 @@ function moveMapNav(lat, lng) {
       const s = routeSteps[i];
       if (!s.maneuver || !s.maneuver.location) continue;
       if (s.maneuver.type === 'depart') continue;
+      // Find where this step sits on the route coords
       let stepIdx = 0, stepBest = Infinity;
-      for (let j = snappedIdx; j < Math.min(routeCoords.length, snappedIdx + 300); j++) {
+      for (let j = 0; j < routeCoords.length; j++) {
         const dd = Math.abs(routeCoords[j][1] - s.maneuver.location[1]) + Math.abs(routeCoords[j][0] - s.maneuver.location[0]);
         if (dd < stepBest) { stepBest = dd; stepIdx = j; }
       }
+      // Only include steps AHEAD of current position on the route
       if (stepIdx <= snappedIdx + 3) continue;
-      const d = haversine(lat, lng, s.maneuver.location[1], s.maneuver.location[0]);
-      upcomingSteps.push({ step: s, dist: d, idx: i });
+      // Calculate distance ALONG the route (not straight-line) for accuracy
+      let routeDist = 0;
+      for (let j = snappedIdx + 1; j <= stepIdx && j < routeCoords.length; j++) {
+        routeDist += haversine(routeCoords[j-1][1], routeCoords[j-1][0], routeCoords[j][1], routeCoords[j][0]);
+      }
+      upcomingSteps.push({ step: s, dist: routeDist, idx: i, routeIdx: stepIdx });
     }
+    // Sort by route distance (not straight-line) — prevents picking wrong step
     upcomingSteps.sort((a, b) => a.dist - b.dist);
 
     const upcoming = upcomingSteps.length > 0 ? upcomingSteps[0] : null;
