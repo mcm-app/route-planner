@@ -210,7 +210,7 @@
 
   /* ── Route bar (TomTom-style) ── */
   #routeBar {
-    position: absolute; top: calc(60px + var(--safe-top)); bottom: 0;
+    position: absolute; top: calc(72px + var(--safe-top)); bottom: 0;
     right: 4px; width: 36px; z-index: 800;
     display: none; flex-direction: column; align-items: center;
     padding: 6px 0 calc(6px + var(--safe-bottom));
@@ -379,7 +379,7 @@
 
   /* ── ETA / nav info — above route bar, top-right ── */
   #navInfoBar {
-    position: absolute; top: calc(6px + var(--safe-top)); right: 44px; z-index: 1100;
+    position: absolute; top: calc(6px + var(--safe-top)); right: 4px; z-index: 1100;
     background: rgba(30,35,50,0.85); display: none;
     flex-direction: column; align-items: flex-end; gap: 1px;
     padding: 6px 10px; border-radius: 8px;
@@ -475,7 +475,7 @@
 
 <button class="map-btn" id="viewToggle" onclick="toggle3D()">3D</button>
 <div id="routeBar">
-  <div class="rb-endpoint rb-dest"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="7" height="7" fill="#fff"/><rect x="8" y="1" width="7" height="7" fill="#333"/><rect x="1" y="8" width="7" height="7" fill="#333"/><rect x="8" y="8" width="7" height="7" fill="#fff"/></svg></div>
+  <div class="rb-endpoint rb-dest"><svg width="14" height="14" viewBox="0 0 24 24" fill="#fff"><path d="M4 2v20M4 4h13l-3 4 3 4H4" stroke="#fff" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/><rect x="6" y="5" width="4" height="3" fill="#fff" opacity="0.9"/><rect x="10" y="5" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="6" y="8" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="10" y="8" width="4" height="3" fill="#fff" opacity="0.9"/></svg></div>
   <div class="rb-track" id="rbTrack">
     <div class="rb-travelled" id="rbTravelled"></div>
     <div class="rb-user-pos" id="rbUser" style="bottom:0"></div>
@@ -518,7 +518,7 @@
 </div>
 
 <div id="navInfoBar">
-  <div class="nav-info-item"><svg class="nav-info-flag" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="7" height="7" fill="#fff"/><rect x="8" y="1" width="7" height="7" fill="#333"/><rect x="1" y="8" width="7" height="7" fill="#333"/><rect x="8" y="8" width="7" height="7" fill="#fff"/></svg><div class="nav-info-val" id="navRemainDist">--</div><div class="nav-info-lbl" id="navRemainDistLbl">mi</div></div>
+  <div class="nav-info-item"><svg class="nav-info-flag" viewBox="0 0 24 24" fill="none"><path d="M4 2v20M4 4h13l-3 4 3 4H4" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/><rect x="6" y="5" width="4" height="3" fill="#fff" opacity="0.8"/><rect x="10" y="5" width="4" height="3" fill="#fff" opacity="0.25"/><rect x="6" y="8" width="4" height="3" fill="#fff" opacity="0.25"/><rect x="10" y="8" width="4" height="3" fill="#fff" opacity="0.8"/></svg><div class="nav-info-val" id="navRemainDist">--</div><div class="nav-info-lbl" id="navRemainDistLbl">mi</div></div>
   <div class="nav-info-item nav-info-eta"><div class="nav-info-val" id="navETA">--:--</div></div>
 </div>
 
@@ -1811,7 +1811,7 @@ function render() {
     if (isFirst) {
       markerContent = `<svg width="12" height="12" viewBox="0 0 24 24" fill="#fff"><polygon points="12,2 22,20 12,14 2,20"/></svg>`;
     } else if (isLast) {
-      markerContent = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="1" y="1" width="7" height="7" fill="#fff"/><rect x="8" y="1" width="7" height="7" fill="rgba(255,255,255,0.3)"/><rect x="1" y="8" width="7" height="7" fill="rgba(255,255,255,0.3)"/><rect x="8" y="8" width="7" height="7" fill="#fff"/></svg>`;
+      markerContent = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 2v20M4 4h13l-3 4 3 4H4" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/><rect x="6" y="5" width="4" height="3" fill="#fff" opacity="0.8"/><rect x="10" y="5" width="4" height="3" fill="#fff" opacity="0.25"/><rect x="6" y="8" width="4" height="3" fill="#fff" opacity="0.25"/><rect x="10" y="8" width="4" height="3" fill="#fff" opacity="0.8"/></svg>`;
     } else {
       markerContent = String.fromCharCode(65 + i);
     }
@@ -2220,8 +2220,8 @@ function drawRoute(route) {
       // Start: arrow/chevron icon
       pinContent = `<polygon points="15,6 22,22 15,17 8,22" fill="#fff"/>`;
     } else if (isLast) {
-      // Destination: chequered flag
-      pinContent = `<rect x="7" y="7" width="4" height="4" fill="#fff"/><rect x="11" y="7" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="15" y="7" width="4" height="4" fill="#fff"/><rect x="19" y="7" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="7" y="11" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="11" y="11" width="4" height="4" fill="#fff"/><rect x="15" y="11" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="19" y="11" width="4" height="4" fill="#fff"/><rect x="7" y="15" width="4" height="4" fill="#fff"/><rect x="11" y="15" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="15" y="15" width="4" height="4" fill="#fff"/><rect x="19" y="15" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="7" y="19" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="11" y="19" width="4" height="4" fill="#fff"/><rect x="15" y="19" width="4" height="4" fill="rgba(255,255,255,0.3)"/><rect x="19" y="19" width="4" height="4" fill="#fff"/>`;
+      // Destination: chequered flag on pole
+      pinContent = `<path d="M9 5v18" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/><path d="M9 6h10l-2.5 3.5L19 13H9z" fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/><rect x="10.5" y="7" width="3" height="2.5" fill="#fff" opacity="0.9"/><rect x="13.5" y="7" width="3" height="2.5" fill="#fff" opacity="0.3"/><rect x="10.5" y="9.5" width="3" height="2.5" fill="#fff" opacity="0.3"/><rect x="13.5" y="9.5" width="3" height="2.5" fill="#fff" opacity="0.9"/>`;
     } else {
       // Via: letter
       const letter = String.fromCharCode(65 + i);
