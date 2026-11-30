@@ -8,7 +8,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Route Planner">
 <link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
 <title>Route Planner</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css">
 <style>
@@ -379,13 +380,16 @@
   /* ── ETA / nav info — above route bar, top-right ── */
   #navInfoBar {
     position: absolute; top: calc(6px + var(--safe-top)); right: 4px; z-index: 1100;
-    background: none; display: none;
-    flex-direction: column; align-items: flex-end; gap: 0;
+    background: rgba(30,35,50,0.85); display: none;
+    flex-direction: column; align-items: flex-end; gap: 2px;
+    padding: 8px 12px; border-radius: 10px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 2px 10px rgba(0,0,0,0.4);
   }
   #navInfoBar.visible { display: flex; }
   .nav-info-item { text-align: right; display: flex; align-items: baseline; gap: 4px; }
-  .nav-info-val { font-size: 26px; font-weight: 900; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,0.7); }
-  .nav-info-lbl { font-size: 13px; font-weight: 700; color: rgba(255,255,255,0.6); text-shadow: 0 1px 4px rgba(0,0,0,0.7); }
+  .nav-info-val { font-size: 26px; font-weight: 900; color: #fff; }
+  .nav-info-lbl { font-size: 13px; font-weight: 700; color: rgba(255,255,255,0.6); }
   .nav-info-eta .nav-info-val { color: #fff; }
 
   /* ── Lane guidance ── */
