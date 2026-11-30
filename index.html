@@ -260,6 +260,28 @@
   }
   .rb-poi:hover .rb-poi-label,
   .rb-poi:active .rb-poi-label { display: block; }
+  .rb-cam {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    width: 26px; height: 26px; background: #222;
+    border: 2px solid #ff3b30; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    z-index: 2; cursor: pointer;
+    box-shadow: 0 0 6px rgba(255,59,48,0.5);
+  }
+  .rb-cam svg { width: 14px; height: 14px; }
+  /* Speed camera approach warning */
+  #cameraWarning {
+    position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%);
+    z-index: 1250; display: none; align-items: center; gap: 10px;
+    background: rgba(40,0,0,0.92); padding: 10px 18px;
+    border-radius: 12px; border: 2px solid #ff3b30;
+    box-shadow: 0 4px 20px rgba(255,59,48,0.4);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  }
+  #cameraWarning.visible { display: flex; }
+  .cam-warn-icon { width: 36px; height: 36px; flex-shrink: 0; }
+  .cam-warn-dist { font-size: 24px; font-weight: 900; color: #ff3b30; }
+  .cam-warn-unit { font-size: 12px; font-weight: 700; color: rgba(255,255,255,0.6); }
   .rb-dist-label {
     font-size: 9px; color: var(--muted); margin-top: 2px;
     text-align: center; flex-shrink: 0;
@@ -517,6 +539,18 @@
   </div>
 </div>
 
+<div id="cameraWarning">
+  <svg class="cam-warn-icon" viewBox="0 0 24 24" fill="none">
+    <rect x="2" y="6" width="16" height="12" rx="2" stroke="#ff3b30" stroke-width="2" fill="none"/>
+    <path d="M18 10l4-2v8l-4-2" stroke="#ff3b30" stroke-width="2" fill="none" stroke-linejoin="round"/>
+    <circle cx="10" cy="12" r="3" stroke="#ff3b30" stroke-width="1.5" fill="none"/>
+  </svg>
+  <div>
+    <div class="cam-warn-dist" id="camWarnDist">--</div>
+    <div class="cam-warn-unit" id="camWarnUnit">m</div>
+  </div>
+</div>
+
 <div id="navInfoBar">
   <div class="nav-info-item"><svg class="nav-info-flag" viewBox="0 0 24 24" fill="none"><path d="M4 2v20M4 4h13l-3 4 3 4H4" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/><rect x="6" y="5" width="4" height="3" fill="#fff" opacity="0.8"/><rect x="10" y="5" width="4" height="3" fill="#fff" opacity="0.25"/><rect x="6" y="8" width="4" height="3" fill="#fff" opacity="0.25"/><rect x="10" y="8" width="4" height="3" fill="#fff" opacity="0.8"/></svg><div class="nav-info-val" id="navRemainDist">--</div><div class="nav-info-lbl" id="navRemainDistLbl">mi</div></div>
   <div class="nav-info-item nav-info-eta"><div class="nav-info-val" id="navETA">--:--</div></div>
@@ -707,6 +741,8 @@ let isLocating = false;
 let currentLat = null, currentLng = null;
 let totalRouteLength = 0;
 let routePOIs = [];
+let routeCameras = []; // Speed cameras along the route
+let cameraMarkers = []; // Map markers for speed cameras
 let speedLimits = []; // Array of {startIdx, endIdx, limit} along route
 let routeTotalSeconds = 0; // Total route duration from API
 let laneSections = []; // Lane guidance sections from TomTom
@@ -866,12 +902,94 @@ function searchRoutePOIs() {
     });
 }
 
+// ── Speed camera search ──
+function searchSpeedCameras() {
+  if (!routeCoords || routeCoords.length < 2) return;
+
+  // Build bounding box from route coords (same as POI search)
+  let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
+  routeCoords.forEach(c => {
+    if (c[1] < minLat) minLat = c[1];
+    if (c[1] > maxLat) maxLat = c[1];
+    if (c[0] < minLng) minLng = c[0];
+    if (c[0] > maxLng) maxLng = c[0];
+  });
+  const buf = 0.003;
+  minLat -= buf; maxLat += buf; minLng -= buf; maxLng += buf;
+
+  const query = `[out:json][timeout:15];(
+    node["highway"="speed_camera"](${minLat},${minLng},${maxLat},${maxLng});
+    node["enforcement"="maxspeed"](${minLat},${minLng},${maxLat},${maxLng});
+  );out body;`;
+
+  fetch('https://overpass-api.de/api/interpreter', {
+    method: 'POST',
+    body: 'data=' + encodeURIComponent(query)
+  })
+    .then(r => r.json())
+    .then(data => {
+      routeCameras = [];
+      // Remove old camera map markers
+      cameraMarkers.forEach(m => m.remove());
+      cameraMarkers.length = 0;
+
+      (data.elements || []).forEach(el => {
+        // Only include cameras within 50m of the route
+        let minDist = Infinity, nearestIdx = 0;
+        for (let i = 0; i < routeCoords.length; i += 3) {
+          const d = haversine(el.lat, el.lon, routeCoords[i][1], routeCoords[i][0]);
+          if (d < minDist) { minDist = d; nearestIdx = i; }
+        }
+        if (minDist > 50) return;
+
+        // Calculate distance along route
+        let distAlong = 0;
+        for (let i = 1; i <= nearestIdx && i < routeCoords.length; i++) {
+          distAlong += haversine(routeCoords[i-1][1], routeCoords[i-1][0], routeCoords[i][1], routeCoords[i][0]);
+        }
+
+        const pct = totalRouteLength > 0 ? (distAlong / totalRouteLength) * 100 : 0;
+        const maxspeed = el.tags && el.tags.maxspeed ? parseInt(el.tags.maxspeed) : null;
+        const direction = el.tags && el.tags.direction ? el.tags.direction : null;
+
+        routeCameras.push({
+          lat: el.lat, lng: el.lon,
+          maxspeed, direction, pct, distAlong, nearestIdx
+        });
+      });
+
+      routeCameras.sort((a, b) => a.distAlong - b.distAlong);
+
+      // Add camera markers to the map
+      routeCameras.forEach(cam => {
+        const el = document.createElement('div');
+        el.style.cssText = 'width:28px;height:28px;background:#222;border:2px solid #ff3b30;border-radius:50%;display:flex;align-items:center;justify-content:center;box-shadow:0 0 8px rgba(255,59,48,0.5);cursor:pointer;';
+        el.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+          <rect x="2" y="6" width="16" height="12" rx="2" stroke="#ff3b30" stroke-width="2" fill="none"/>
+          <path d="M18 10l4-2v8l-4-2" stroke="#ff3b30" stroke-width="2" fill="none" stroke-linejoin="round"/>
+          <circle cx="10" cy="12" r="3" stroke="#ff3b30" stroke-width="1.5" fill="none"/>
+        </svg>`;
+        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+          .setLngLat([cam.lng, cam.lat]).addTo(map);
+        cameraMarkers.push(marker);
+      });
+
+      // Re-render route bar to include cameras
+      renderRouteBar();
+    })
+    .catch(err => {
+      console.warn('Speed camera search failed:', err);
+    });
+}
+
 function renderRouteBar() {
   const track = document.getElementById('rbTrack');
-  // Remove old POIs
-  track.querySelectorAll('.rb-poi').forEach(el => el.remove());
+  // Remove old POIs and cameras from route bar
+  track.querySelectorAll('.rb-poi, .rb-cam').forEach(el => el.remove());
 
   routePOIs.forEach(poi => {
+    // Skip POIs that would overlap the start/dest endpoints
+    if (poi.pct < 4 || poi.pct > 96) return;
     const el = document.createElement('div');
     el.className = 'rb-poi';
     el.style.bottom = poi.pct + '%';
@@ -883,11 +1001,29 @@ function renderRouteBar() {
     track.appendChild(el);
   });
 
-  // Update endpoint labels
-  const endpoints = document.querySelectorAll('.rb-endpoint');
-  if (stops.length >= 2) {
-    endpoints[0].textContent = String.fromCharCode(65 + stops.length - 1);
-  }
+  // Speed camera markers on route bar
+  routeCameras.forEach(cam => {
+    if (cam.pct < 4 || cam.pct > 96) return;
+    const el = document.createElement('div');
+    el.className = 'rb-cam';
+    el.style.bottom = cam.pct + '%';
+    el.innerHTML = `<svg viewBox="0 0 24 24" fill="none">
+      <rect x="2" y="6" width="16" height="12" rx="2" stroke="#ff3b30" stroke-width="2" fill="none"/>
+      <path d="M18 10l4-2v8l-4-2" stroke="#ff3b30" stroke-width="2" fill="none" stroke-linejoin="round"/>
+      <circle cx="10" cy="12" r="3" stroke="#ff3b30" stroke-width="1.5" fill="none"/>
+    </svg>`;
+    el.onclick = (e) => {
+      e.stopPropagation();
+      map.flyTo({ center: [cam.lng, cam.lat], zoom: 17, duration: 800 });
+    };
+    track.appendChild(el);
+  });
+
+  // Update endpoint icons (dest = flag, start = arrow)
+  const destEl = document.querySelector('.rb-endpoint.rb-dest');
+  const startEl = document.querySelector('.rb-endpoint.rb-start');
+  if (destEl) destEl.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 2v20M4 4h13l-3 4 3 4H4" stroke="#fff" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/><rect x="6" y="5" width="4" height="3" fill="#fff" opacity="0.9"/><rect x="10" y="5" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="6" y="8" width="4" height="3" fill="#fff" opacity="0.3"/><rect x="10" y="8" width="4" height="3" fill="#fff" opacity="0.9"/></svg>`;
+  if (startEl) startEl.innerHTML = `<svg width="10" height="10" viewBox="0 0 24 24" fill="#fff"><polygon points="12,2 22,20 12,14 2,20"/></svg>`;
 
   document.getElementById('rbDist').textContent = fmtDist(totalRouteLength);
   document.getElementById('routeBar').classList.add('visible');
@@ -1194,6 +1330,9 @@ function moveMapNav(lat, lng) {
       document.getElementById('turnPopup').classList.remove('visible');
     }
   }
+
+  // Speed camera approach warning
+  updateCameraWarning(lat, lng);
 
   // Update ETA / remaining info
   updateNavInfo();
@@ -1752,6 +1891,9 @@ function clearRoute() {
   routeCoords = null;
   routeSteps = [];
   routePOIs = [];
+  routeCameras = [];
+  cameraMarkers.forEach(m => m.remove());
+  cameraMarkers.length = 0;
   totalRouteLength = 0;
   hasRoute = false;
   speedLimits = [];
@@ -1774,6 +1916,7 @@ function clearRoute() {
     document.getElementById('turnBubble').classList.remove('visible');
     document.getElementById('turnPopup').classList.remove('visible');
     document.getElementById('speedWidget').classList.remove('visible');
+    document.getElementById('cameraWarning').classList.remove('visible');
     document.getElementById('navInfoBar').classList.remove('visible');
     document.getElementById('navBottomBar').classList.remove('visible');
     document.getElementById('laneGuidance').classList.remove('visible');
@@ -2261,8 +2404,9 @@ function drawRoute(route) {
   document.getElementById('sTime').textContent = fmtDur(totalSec);
   document.getElementById('sDist').textContent = fmtDist(totalM);
 
-  // Search for POIs along route
+  // Search for POIs and speed cameras along route
   searchRoutePOIs();
+  searchSpeedCameras();
 
   // Directions list
   const dirList = document.getElementById('dirList');
@@ -2460,6 +2604,37 @@ function fmtTurnDist(m) {
   if (yds >= 200) return { val: (Math.round(yds / 100) * 100).toString(), unit: 'yds' };
   if (yds >= 50) return { val: (Math.round(yds / 50) * 50).toString(), unit: 'yds' };
   return { val: yds.toString(), unit: 'yds' };
+}
+
+// ── Speed camera approach warning ──
+function updateCameraWarning(lat, lng) {
+  if (!routeCameras.length) {
+    document.getElementById('cameraWarning').classList.remove('visible');
+    return;
+  }
+
+  // Find the nearest upcoming camera (ahead on route)
+  let nearestCam = null, nearestDist = Infinity;
+  for (const cam of routeCameras) {
+    // Only cameras ahead of current position
+    if (cam.nearestIdx <= snappedIdx) continue;
+    const d = haversine(lat, lng, cam.lat, cam.lng);
+    if (d < nearestDist) {
+      nearestDist = d;
+      nearestCam = cam;
+    }
+  }
+
+  const warnEl = document.getElementById('cameraWarning');
+  // Show warning when within 500m of a camera
+  if (nearestCam && nearestDist < 500) {
+    const d = fmtTurnDist(nearestDist);
+    document.getElementById('camWarnDist').textContent = d.val;
+    document.getElementById('camWarnUnit').textContent = d.unit;
+    warnEl.classList.add('visible');
+  } else {
+    warnEl.classList.remove('visible');
+  }
 }
 
 // ── ETA / remaining info — TomTom top-right display ──
