@@ -156,6 +156,21 @@
   .nav-chevron-marker { transition: none !important; }
   .nav-chevron-marker svg { filter: drop-shadow(0 2px 6px rgba(0,0,0,0.6)); }
 
+  /* ── Fixed vehicle chevron — stays at same screen position ── */
+  #fixedVehicle {
+    display: none;
+    position: fixed;
+    /* Position at the map's effective center with top padding of 40%:
+       padded viewport runs from 40% to 100%, center is at 70% from top */
+    top: 70%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 800;
+    pointer-events: none;
+    filter: drop-shadow(0 3px 8px rgba(0,0,0,0.6));
+  }
+  #fixedVehicle.visible { display: block; }
+
   /* ── Re-centre button — TomTom circle style ── */
   #recentreBtn {
     position: absolute; z-index: 500; right: 104px; bottom: 16px;
@@ -673,6 +688,19 @@
   </div>
 </div>
 
+<!-- Fixed-position vehicle chevron — stays at same screen position, map moves underneath -->
+<div id="fixedVehicle">
+  <svg width="48" height="48" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="fvGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#5BA0E8"/>
+        <stop offset="100%" stop-color="#2563a8"/>
+      </linearGradient>
+    </defs>
+    <polygon points="20,4 34,32 20,24 6,32" fill="url(#fvGrad)" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/>
+  </svg>
+</div>
+
 <div id="navInfoBar">
   <div class="nav-info-item"><svg class="nav-info-flag" viewBox="0 0 24 24" fill="none"><path d="M4 2v20M4 4h13l-3 4 3 4H4" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/><rect x="6" y="5" width="4" height="3" fill="#fff" opacity="0.8"/><rect x="10" y="5" width="4" height="3" fill="#fff" opacity="0.25"/><rect x="6" y="8" width="4" height="3" fill="#fff" opacity="0.25"/><rect x="10" y="8" width="4" height="3" fill="#fff" opacity="0.8"/></svg><div class="nav-info-val" id="navRemainDist">--</div><div class="nav-info-lbl" id="navRemainDistLbl">mi</div></div>
   <div class="nav-info-item nav-info-eta"><div class="nav-info-val" id="navETA">--:--</div></div>
@@ -816,11 +844,14 @@ map.on('click', () => {
     closePoiPopup();
     return;
   }
-  // During navigation, map taps should NOT toggle the summary panel
-  // (vibrations and accidental touches were causing it to keep appearing)
-  if (isNav) return;
   if (!hasRoute) return;
-  document.getElementById('summary').classList.toggle('visible');
+  const summary = document.getElementById('summary');
+  if (isNav) {
+    // During navigation, taps can DISMISS the summary but never OPEN it
+    if (summary.classList.contains('visible')) summary.classList.remove('visible');
+    return;
+  }
+  summary.classList.toggle('visible');
 });
 
 // ── Detect user map interaction during navigation ──
@@ -1227,7 +1258,7 @@ function loadCamerasFromCache() {
     console.log(`Loading cameras from cache (age: ${Math.round((Date.now() - cache.timestamp) / 60000)} mins)`);
     applyCameraElements(cache.elements || [], 'cache');
     updateCameraCacheAgeDisplay();
-    if (routeCameras.length > 0) {
+    if (routeCameras.length > 0 && !isNav) {
       showToast(`${routeCameras.length} cameras from cache`);
     }
   } catch(e) {
@@ -1539,6 +1570,22 @@ let turnHighlightStepIdx = -1; // Route index of the currently highlighted turn
 let currentNavZoom = 16;
 let targetNavZoom = 16;
 let lastEaseTime = 0;
+let displayBearing = 0; // Smoothed bearing for map rotation
+let targetBearing = 0;  // Target bearing from route
+
+// Smoothly interpolate bearing (handles 360/0 wrap-around)
+function smoothBearing(target) {
+  targetBearing = target;
+  let diff = targetBearing - displayBearing;
+  // Handle wrap-around — take the shortest path
+  if (diff > 180) diff -= 360;
+  if (diff < -180) diff += 360;
+  // Lerp toward target (0.12 gives smooth ~1s convergence)
+  displayBearing += diff * 0.12;
+  // Normalize to 0-360
+  displayBearing = ((displayBearing % 360) + 360) % 360;
+  return displayBearing;
+}
 
 function onGps(pos) {
   currentLat = pos.coords.latitude;
@@ -1649,11 +1696,8 @@ function snapToRoute(lat, lng) {
 }
 
 function moveMapNav(lat, lng) {
-  // Always update the nav chevron marker position instantly — it's geo-positioned
-  if (navMarker) {
-    navMarker.setLngLat([lng, lat]);
-    navMarker.setRotation(currentBearing);
-  }
+  // Vehicle is a fixed-position screen element — it doesn't move.
+  // Only the map moves underneath it via easeTo below.
 
   targetNavZoom = NAV_ZOOM_DEFAULT;
   if (routeSteps.length) {
@@ -1748,6 +1792,7 @@ function moveMapNav(lat, lng) {
   // Only move the map camera when user hasn't dragged away
   if (!userDragged) {
     currentNavZoom += (targetNavZoom - currentNavZoom) * 0.15;
+    const smoothedBearing = smoothBearing(currentBearing);
 
     const now = Date.now();
     const duration = Math.max(800, Math.min(2000, (now - lastEaseTime) * 1.2));
@@ -1755,7 +1800,7 @@ function moveMapNav(lat, lng) {
 
     map.easeTo({
       center: [lng, lat],
-      bearing: currentBearing,
+      bearing: smoothedBearing,
       pitch: 60,
       zoom: currentNavZoom,
       duration: duration,
@@ -2047,8 +2092,9 @@ function toggleNav() {
     is3D = true;
     document.getElementById('viewToggle').classList.add('active');
 
-    // Hide blue dot marker, create nav chevron
+    // Hide blue dot marker, show fixed vehicle
     if (userMarker) { userMarker.remove(); userMarker = null; }
+    document.getElementById('fixedVehicle').classList.add('visible');
 
     // Centre on current position or route start
     let startLng, startLat;
@@ -2057,8 +2103,8 @@ function toggleNav() {
     else if (routeCoords && routeCoords.length) { startLng = routeCoords[0][0]; startLat = routeCoords[0][1]; }
     else { startLng = map.getCenter().lng; startLat = map.getCenter().lat; }
 
-    // Create the geo-positioned navigation chevron
-    createNavMarker(startLng, startLat);
+    // Initialize display bearing to current for smooth start
+    displayBearing = currentBearing;
 
     lastEaseTime = Date.now();
     map.easeTo({
@@ -2099,7 +2145,8 @@ function toggleNav() {
     // Re-render route bar POIs back to static positions
     renderRouteBar();
 
-    // Remove nav chevron, restore blue dot
+    // Hide fixed vehicle, restore blue dot
+    document.getElementById('fixedVehicle').classList.remove('visible');
     removeNavMarker();
     if (currentLat !== null) showUserDot(currentLat, currentLng);
 
