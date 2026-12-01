@@ -1563,7 +1563,7 @@ let currentSpeedKmh = 0;
 let lastGpsTime = 0;
 let deadReckonTimer = null;
 const GPS_TIMEOUT = 5000;
-const OFF_ROUTE_DIST = 50;
+const OFF_ROUTE_DIST = 40;  // Metres from route to consider off-route
 let offRouteCount = 0;
 let isRerouting = false;
 let turnHighlightStepIdx = -1; // Route index of the currently highlighted turn
@@ -1612,7 +1612,9 @@ function onGps(pos) {
       offRouteCount = 0;
     }
 
-    if (snappedIdx < routeCoords.length - 2) {
+    // Only update bearing when actually moving — prevents map drift while stationary
+    // GPS jitter at low speed causes bearing to jump randomly
+    if (currentSpeed > 1.5 && snappedIdx < routeCoords.length - 2) {
       const lookAhead = Math.min(snappedIdx + 5, routeCoords.length - 1);
       currentBearing = calcBearing(
         routeCoords[snappedIdx][1], routeCoords[snappedIdx][0],
@@ -1643,7 +1645,6 @@ function onGps(pos) {
 
 function snapToRoute(lat, lng) {
   // Search forward from current position (never backward — prevents jumping back)
-  // Also look slightly behind in case dead reckoning overshot, but clamp to current
   const searchStart = snappedIdx;
   const searchEnd = Math.min(routeCoords.length - 1, snappedIdx + 100);
 
@@ -1666,6 +1667,20 @@ function snapToRoute(lat, lng) {
   if (behindDist < 15 && bestDist > 30 && behindIdx < snappedIdx) {
     bestIdx = behindIdx;
     bestDist = behindDist;
+  }
+
+  // If we're very far from the best forward match, do a FULL route scan
+  // This helps recovery after rerouting or GPS loss
+  if (bestDist > 80) {
+    let fullBest = Infinity, fullIdx = 0;
+    for (let i = 0; i < routeCoords.length; i++) {
+      const d = haversine(lat, lng, routeCoords[i][1], routeCoords[i][0]);
+      if (d < fullBest) { fullBest = d; fullIdx = i; }
+    }
+    if (fullBest < bestDist) {
+      bestIdx = fullIdx;
+      bestDist = fullBest;
+    }
   }
 
   snappedIdx = bestIdx;
@@ -1713,12 +1728,20 @@ function moveMapNav(lat, lng) {
         const dd = Math.abs(routeCoords[j][1] - s.maneuver.location[1]) + Math.abs(routeCoords[j][0] - s.maneuver.location[0]);
         if (dd < stepBest) { stepBest = dd; stepIdx = j; }
       }
-      // Only include steps AHEAD of current position on the route
-      if (stepIdx <= snappedIdx + 3) continue;
+      // Only skip steps clearly BEHIND the current position
+      // Use a generous check: step must be well past to be excluded
+      // This keeps the turn banner visible until AFTER the turn is made
+      if (stepIdx < snappedIdx - 5) continue;
       // Calculate distance ALONG the route (not straight-line) for accuracy
       let routeDist = 0;
-      for (let j = snappedIdx + 1; j <= stepIdx && j < routeCoords.length; j++) {
-        routeDist += haversine(routeCoords[j-1][1], routeCoords[j-1][0], routeCoords[j][1], routeCoords[j][0]);
+      if (stepIdx >= snappedIdx) {
+        for (let j = snappedIdx + 1; j <= stepIdx && j < routeCoords.length; j++) {
+          routeDist += haversine(routeCoords[j-1][1], routeCoords[j-1][0], routeCoords[j][1], routeCoords[j][0]);
+        }
+      } else {
+        // Step is slightly behind — use negative distance so it sorts last
+        routeDist = -1;
+        continue; // Skip steps we've essentially reached
       }
       upcomingSteps.push({ step: s, dist: routeDist, idx: i, routeIdx: stepIdx });
     }
@@ -1736,8 +1759,8 @@ function moveMapNav(lat, lng) {
       hideTurnHighlight();
     }
 
-    // Speed-dependent turn popup distance: show ~15s before turn, min 150m, max 2000m
-    const showDist = Math.max(150, Math.min(2000, currentSpeed * 15));
+    // Speed-dependent turn popup distance: show ~20s before turn, min 300m, max 2000m
+    const showDist = Math.max(300, Math.min(2000, currentSpeed * 20));
     if (upcoming && upcoming.dist < showDist) {
       // Show the main turn popup
       const s = upcoming.step;
@@ -2276,6 +2299,8 @@ function hideTurnHighlight() {
 async function autoReroute() {
   if (isRerouting || currentLat === null) return;
   isRerouting = true;
+  // Stop dead reckoning while rerouting to prevent position jumping
+  clearInterval(deadReckonTimer);
   console.log('Auto-rerouting from current position...');
 
   try {
@@ -2366,15 +2391,33 @@ async function autoReroute() {
     // Silently redraw the route
     drawRoute(route);
 
-    // Reset navigation state
+    // Reset navigation state and immediately snap to new route
     snappedIdx = 0;
     interpFraction = 0;
     offRouteCount = 0;
     hideTurnHighlight();
 
+    // Snap to nearest point on the NEW route (full scan)
+    if (currentLat !== null) {
+      let best = Infinity, bestI = 0;
+      for (let i = 0; i < routeCoords.length; i++) {
+        const d = haversine(currentLat, currentLng, routeCoords[i][1], routeCoords[i][0]);
+        if (d < best) { best = d; bestI = i; }
+      }
+      snappedIdx = bestI;
+      snappedLat = routeCoords[bestI][1];
+      snappedLng = routeCoords[bestI][0];
+      moveMapNav(snappedLat, snappedLng);
+    }
+
+    // Restart dead reckoning
+    deadReckonTimer = setInterval(deadReckon, 200);
+
     console.log('Reroute complete');
   } catch (e) {
     console.error('Reroute error:', e);
+    // Restart dead reckoning even on error
+    deadReckonTimer = setInterval(deadReckon, 200);
   }
 
   isRerouting = false;
@@ -2940,7 +2983,10 @@ function drawRoute(route) {
   });
 
   hasRoute = true;
-  document.getElementById('summary').classList.add('visible');
+  // Don't show summary popup during active navigation (reroutes call drawRoute)
+  if (!isNav) {
+    document.getElementById('summary').classList.add('visible');
+  }
   document.getElementById('dirList').classList.remove('visible');
   document.getElementById('dirToggle').textContent = 'Show turn-by-turn directions';
   document.getElementById('topPanel').classList.add('collapsed');
