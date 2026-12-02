@@ -1572,6 +1572,8 @@ let targetNavZoom = 16;
 let lastEaseTime = 0;
 let displayBearing = 0; // Smoothed bearing for map rotation
 let targetBearing = 0;  // Target bearing from route
+let smoothedSpeed = 0;  // Smoothed speed for dead reckoning (instant decel, gradual accel)
+let lastGpsAccuracy = 20; // GPS accuracy in metres
 
 // Smoothly interpolate bearing (handles 360/0 wrap-around)
 function smoothBearing(target) {
@@ -1599,6 +1601,16 @@ function onGps(pos) {
     const dt = (Date.now() - (prevPos.time || Date.now())) / 1000;
     if (dt > 0.5 && d > 2) currentSpeed = d / dt;
   }
+  // Smooth speed for dead reckoning: instant deceleration, gradual acceleration
+  // This stops dead reckoning immediately when braking but smooths speed bumps
+  if (currentSpeed < smoothedSpeed) {
+    smoothedSpeed = currentSpeed; // Instant stop — no overshoot when braking
+  } else {
+    smoothedSpeed += (currentSpeed - smoothedSpeed) * 0.3; // Gradual ramp-up
+  }
+  // Capture GPS accuracy for weighting snap decisions
+  lastGpsAccuracy = pos.coords.accuracy || 20;
+
   currentSpeedKmh = Math.round(currentSpeed * 3.6);
   if (isNav) updateSpeedDisplay();
 
@@ -1612,9 +1624,9 @@ function onGps(pos) {
       offRouteCount = 0;
     }
 
-    // Only update bearing when actually moving — prevents map drift while stationary
-    // GPS jitter at low speed causes bearing to jump randomly
-    if (currentSpeed > 1.5 && snappedIdx < routeCoords.length - 2) {
+    // Only update bearing when clearly moving — GPS bearing is unreliable below ~3m/s
+    // and causes map drift and rotation at low speed / stationary
+    if (currentSpeed > 2.5 && snappedIdx < routeCoords.length - 2) {
       const lookAhead = Math.min(snappedIdx + 5, routeCoords.length - 1);
       currentBearing = calcBearing(
         routeCoords[snappedIdx][1], routeCoords[snappedIdx][0],
@@ -1644,45 +1656,29 @@ function onGps(pos) {
 }
 
 function snapToRoute(lat, lng) {
-  // Search forward from current position (never backward — prevents jumping back)
-  const searchStart = snappedIdx;
-  const searchEnd = Math.min(routeCoords.length - 1, snappedIdx + 100);
+  // STRICTLY MONOTONIC: position only ever advances or stays — never jumps backward.
+  // This eliminates the oscillation between dead reckoning and GPS fixes that causes
+  // the map, travelled line, progress bar and turn banners to jump around.
 
+  // Forward search from current position
+  const searchEnd = Math.min(routeCoords.length - 1, snappedIdx + 60);
   let bestDist = Infinity, bestIdx = snappedIdx;
-  for (let i = searchStart; i <= searchEnd; i++) {
+  for (let i = snappedIdx; i <= searchEnd; i++) {
     const d = haversine(lat, lng, routeCoords[i][1], routeCoords[i][0]);
     if (d < bestDist) { bestDist = d; bestIdx = i; }
   }
 
-  // Also check if GPS is behind dead-reckoned position (overshot) — allow pulling
-  // back up to 5 indices, but only if GPS point is much closer to that point
-  const behindStart = Math.max(0, snappedIdx - 5);
-  let behindDist = Infinity, behindIdx = snappedIdx;
-  for (let i = behindStart; i < snappedIdx; i++) {
-    const d = haversine(lat, lng, routeCoords[i][1], routeCoords[i][0]);
-    if (d < behindDist) { behindDist = d; behindIdx = i; }
-  }
-  // Only snap backward if GPS is significantly closer (< 15m) to a behind point
-  // AND the forward best is far (> 30m) — this means dead reckoning overshot
-  if (behindDist < 15 && bestDist > 30 && behindIdx < snappedIdx) {
-    bestIdx = behindIdx;
-    bestDist = behindDist;
+  // Limit forward jump per GPS fix to prevent noisy GPS from causing large jumps.
+  // At 30m/s (~67mph) with 1Hz GPS, you'd move ~30m = ~2-3 route indices.
+  // Allow generous limit but prevent wild jumps from brief GPS glitches.
+  const maxJump = Math.max(5, Math.round(currentSpeed * 0.4));
+  if (bestIdx > snappedIdx + maxJump) {
+    bestIdx = snappedIdx + maxJump;
+    // Recalculate distance for the clamped index
+    bestDist = haversine(lat, lng, routeCoords[bestIdx][1], routeCoords[bestIdx][0]);
   }
 
-  // If we're very far from the best forward match, do a FULL route scan
-  // This helps recovery after rerouting or GPS loss
-  if (bestDist > 80) {
-    let fullBest = Infinity, fullIdx = 0;
-    for (let i = 0; i < routeCoords.length; i++) {
-      const d = haversine(lat, lng, routeCoords[i][1], routeCoords[i][0]);
-      if (d < fullBest) { fullBest = d; fullIdx = i; }
-    }
-    if (fullBest < bestDist) {
-      bestIdx = fullIdx;
-      bestDist = fullBest;
-    }
-  }
-
+  // Never go backward — bestIdx is always >= snappedIdx because search starts at snappedIdx
   snappedIdx = bestIdx;
 
   // Interpolate to the nearest point on the segment for sub-segment accuracy
@@ -1818,7 +1814,11 @@ function moveMapNav(lat, lng) {
     const smoothedBearing = smoothBearing(currentBearing);
 
     const now = Date.now();
-    const duration = Math.max(800, Math.min(2000, (now - lastEaseTime) * 1.2));
+    const elapsed = now - lastEaseTime;
+    // Duration matches the update interval — smooth but not laggy
+    // Dead reckoning: 200ms intervals → 300ms animation (slight overlap for smoothness)
+    // GPS fix: ~1000ms intervals → 1200ms animation
+    const duration = Math.max(250, Math.min(1500, elapsed * 1.2));
     lastEaseTime = now;
 
     map.easeTo({
@@ -1848,10 +1848,11 @@ function showUserDot(lat, lng) {
 // Smooth interpolation — runs every 200ms to keep arrow moving between GPS updates
 let interpFraction = 0; // fractional position within current segment
 function deadReckon() {
-  if (!isNav || !routeCoords || currentSpeed < 0.5) return;
+  if (!isNav || !routeCoords || smoothedSpeed < 0.5) return;
 
-  // Distance to advance in 0.2 seconds at current speed
-  let distToMove = currentSpeed * 0.2;
+  // Distance to advance in 0.2 seconds at smoothed speed
+  // smoothedSpeed decelerates instantly (no overshoot when braking)
+  let distToMove = smoothedSpeed * 0.2;
   let idx = snappedIdx;
   let frac = interpFraction;
 
@@ -2126,8 +2127,9 @@ function toggleNav() {
     else if (routeCoords && routeCoords.length) { startLng = routeCoords[0][0]; startLat = routeCoords[0][1]; }
     else { startLng = map.getCenter().lng; startLat = map.getCenter().lat; }
 
-    // Initialize display bearing to current for smooth start
+    // Initialize display bearing and smoothed speed for smooth start
     displayBearing = currentBearing;
+    smoothedSpeed = currentSpeed;
 
     lastEaseTime = Date.now();
     map.easeTo({
