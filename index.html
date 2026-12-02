@@ -1515,14 +1515,22 @@ function addPoiToRoute() {
 function updateRouteBarPosition(lat, lng) {
   if (!routeCoords || totalRouteLength === 0) return;
 
-  let bestIdx = 0, bestDist = Infinity;
-  for (let i = 0; i < routeCoords.length; i++) {
-    const d = haversine(lat, lng, routeCoords[i][1], routeCoords[i][0]);
-    if (d < bestDist) { bestDist = d; bestIdx = i; }
+  // During navigation, use travelledIdx (monotonic) so progress bar never jumps backward.
+  // Outside navigation, do a full scan for the nearest point.
+  let useIdx;
+  if (isNav) {
+    useIdx = Math.min(travelledIdx, routeCoords.length - 1);
+  } else {
+    let bestDist = Infinity;
+    useIdx = 0;
+    for (let i = 0; i < routeCoords.length; i++) {
+      const d = haversine(lat, lng, routeCoords[i][1], routeCoords[i][0]);
+      if (d < bestDist) { bestDist = d; useIdx = i; }
+    }
   }
 
   let distAlong = 0;
-  for (let i = 1; i <= bestIdx; i++) {
+  for (let i = 1; i <= useIdx; i++) {
     distAlong += haversine(routeCoords[i-1][1], routeCoords[i-1][0], routeCoords[i][1], routeCoords[i][0]);
   }
 
@@ -1574,6 +1582,8 @@ let displayBearing = 0; // Smoothed bearing for map rotation
 let targetBearing = 0;  // Target bearing from route
 let smoothedSpeed = 0;  // Smoothed speed for dead reckoning (instant decel, gradual accel)
 let lastGpsAccuracy = 20; // GPS accuracy in metres
+let lastGpsSnapIdx = 0; // Last GPS-confirmed route index (ground truth — searches start here)
+let travelledIdx = 0;   // Monotonic travelled position (never goes backward — for UI only)
 
 // Smoothly interpolate bearing (handles 360/0 wrap-around)
 function smoothBearing(target) {
@@ -1626,10 +1636,11 @@ function onGps(pos) {
 
     // Only update bearing when clearly moving — GPS bearing is unreliable below ~3m/s
     // and causes map drift and rotation at low speed / stationary
-    if (currentSpeed > 2.5 && snappedIdx < routeCoords.length - 2) {
-      const lookAhead = Math.min(snappedIdx + 5, routeCoords.length - 1);
+    // Use lastGpsSnapIdx (GPS ground truth) for bearing, not dead-reckoned snappedIdx
+    if (currentSpeed > 2.5 && lastGpsSnapIdx < routeCoords.length - 2) {
+      const lookAhead = Math.min(lastGpsSnapIdx + 5, routeCoords.length - 1);
       currentBearing = calcBearing(
-        routeCoords[snappedIdx][1], routeCoords[snappedIdx][0],
+        routeCoords[lastGpsSnapIdx][1], routeCoords[lastGpsSnapIdx][0],
         routeCoords[lookAhead][1], routeCoords[lookAhead][0]
       );
     }
@@ -1656,30 +1667,30 @@ function onGps(pos) {
 }
 
 function snapToRoute(lat, lng) {
-  // STRICTLY MONOTONIC: position only ever advances or stays — never jumps backward.
-  // This eliminates the oscillation between dead reckoning and GPS fixes that causes
-  // the map, travelled line, progress bar and turn banners to jump around.
+  // GPS is ground truth. Search from LAST GPS POSITION, not from dead-reckoned position.
+  // This prevents dead reckoning drift from compounding — each GPS fix corrects
+  // the position relative to where GPS last confirmed we were.
+  //
+  // Search both forward AND slightly backward from last GPS position:
+  // - Forward: normal travel
+  // - Backward: handles GPS noise and dead reckoning overshoot
+  const searchStart = Math.max(0, lastGpsSnapIdx - 8);
+  const searchEnd = Math.min(routeCoords.length - 1, lastGpsSnapIdx + 60);
 
-  // Forward search from current position
-  const searchEnd = Math.min(routeCoords.length - 1, snappedIdx + 60);
-  let bestDist = Infinity, bestIdx = snappedIdx;
-  for (let i = snappedIdx; i <= searchEnd; i++) {
+  let bestDist = Infinity, bestIdx = lastGpsSnapIdx;
+  for (let i = searchStart; i <= searchEnd; i++) {
     const d = haversine(lat, lng, routeCoords[i][1], routeCoords[i][0]);
     if (d < bestDist) { bestDist = d; bestIdx = i; }
   }
 
-  // Limit forward jump per GPS fix to prevent noisy GPS from causing large jumps.
-  // At 30m/s (~67mph) with 1Hz GPS, you'd move ~30m = ~2-3 route indices.
-  // Allow generous limit but prevent wild jumps from brief GPS glitches.
-  const maxJump = Math.max(5, Math.round(currentSpeed * 0.4));
-  if (bestIdx > snappedIdx + maxJump) {
-    bestIdx = snappedIdx + maxJump;
-    // Recalculate distance for the clamped index
-    bestDist = haversine(lat, lng, routeCoords[bestIdx][1], routeCoords[bestIdx][0]);
-  }
+  // Update GPS ground truth
+  lastGpsSnapIdx = bestIdx;
 
-  // Never go backward — bestIdx is always >= snappedIdx because search starts at snappedIdx
+  // Update display position to GPS result
   snappedIdx = bestIdx;
+
+  // Update monotonic travelled index (never goes backward)
+  if (bestIdx > travelledIdx) travelledIdx = bestIdx;
 
   // Interpolate to the nearest point on the segment for sub-segment accuracy
   if (bestIdx < routeCoords.length - 1) {
@@ -1756,8 +1767,12 @@ function moveMapNav(lat, lng) {
     }
 
     // Speed-dependent turn popup distance: show ~20s before turn, min 300m, max 2000m
+    // Hysteresis: once shown, keep showing until 30% further away (prevents flashing)
     const showDist = Math.max(300, Math.min(2000, currentSpeed * 20));
-    if (upcoming && upcoming.dist < showDist) {
+    const hideDist = showDist * 1.3;
+    const turnPopupVisible = document.getElementById('turnPopup').classList.contains('visible');
+    const thresholdDist = turnPopupVisible ? hideDist : showDist;
+    if (upcoming && upcoming.dist < thresholdDist) {
       // Show the main turn popup
       const s = upcoming.step;
       const d = fmtTurnDist(upcoming.dist);
@@ -1893,6 +1908,9 @@ function deadReckon() {
   snappedIdx = idx;
   interpFraction = frac;
 
+  // Dead reckoning only goes forward, so travelledIdx always advances
+  if (idx > travelledIdx) travelledIdx = idx;
+
   // Interpolate position within the segment for smooth movement
   if (idx < routeCoords.length - 1 && frac > 0) {
     snappedLng = routeCoords[idx][0] + (routeCoords[idx + 1][0] - routeCoords[idx][0]) * frac;
@@ -1954,16 +1972,15 @@ function setStopToGps(stopId) {
 function updateTravelledRoute(lat, lng) {
   if (!routeCoords || !mapReady) return;
 
-  // Find the nearest point on the route
-  let bestIdx = 0, bestDist = Infinity;
-  for (let i = 0; i < routeCoords.length; i++) {
-    const d = haversine(lat, lng, routeCoords[i][1], routeCoords[i][0]);
-    if (d < bestDist) { bestDist = d; bestIdx = i; }
-  }
+  // Use travelledIdx (monotonic, never retreats) so the travelled line
+  // doesn't jump backward when GPS oscillates
+  const splitIdx = Math.min(travelledIdx, routeCoords.length - 1);
 
   // Split route into travelled and remaining
-  const travelled = routeCoords.slice(0, bestIdx + 1);
-  const remaining = routeCoords.slice(bestIdx);
+  const travelled = routeCoords.slice(0, splitIdx + 1);
+  // Add current snapped position as the last travelled point for smooth line
+  travelled.push([lng, lat]);
+  const remaining = routeCoords.slice(splitIdx);
 
   // Update travelled portion
   if (map.getSource('route-travelled')) {
@@ -2098,6 +2115,8 @@ function toggleNav() {
     requestWakeLock();
     userDragged = false;
     interpFraction = 0;
+    lastGpsSnapIdx = 0;
+    travelledIdx = 0;
     deadReckonTimer = setInterval(deadReckon, 200);
     btn.textContent = '■ Stop';
     btn.classList.add('active');
@@ -2396,6 +2415,8 @@ async function autoReroute() {
     // Reset navigation state and immediately snap to new route
     snappedIdx = 0;
     interpFraction = 0;
+    lastGpsSnapIdx = 0;
+    travelledIdx = 0;
     offRouteCount = 0;
     hideTurnHighlight();
 
@@ -2407,6 +2428,8 @@ async function autoReroute() {
         if (d < best) { best = d; bestI = i; }
       }
       snappedIdx = bestI;
+      lastGpsSnapIdx = bestI;
+      travelledIdx = bestI;
       snappedLat = routeCoords[bestI][1];
       snappedLng = routeCoords[bestI][0];
       moveMapNav(snappedLat, snappedLng);
