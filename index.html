@@ -1631,23 +1631,32 @@ function onGps(pos) {
 
     if (distFromRoute > OFF_ROUTE_DIST) {
       offRouteCount++;
-      if (offRouteCount >= 3 && !isRerouting) autoReroute();
+      // Reroute after 2 consecutive off-route fixes (was 3 — too slow at 1Hz GPS)
+      // Also reroute immediately if very far off (>100m)
+      if (!isRerouting && (offRouteCount >= 2 || distFromRoute > 100)) autoReroute();
     } else {
       offRouteCount = 0;
     }
 
     // Only update bearing when clearly moving — GPS bearing is unreliable below ~3m/s
     // and causes map drift and rotation at low speed / stationary.
-    // Use route direction at snapped position for bearing.
     // IMPORTANT: a backward position correction must NOT flip the bearing —
     // only update bearing when moving forward along the route.
     if (currentSpeed > 2.5 && snappedIdx < routeCoords.length - 2) {
-      // Only update bearing if we moved forward or stayed put — never on backward correction
       if (snappedIdx >= prevIdx) {
-        const lookAhead = Math.min(snappedIdx + 5, routeCoords.length - 1);
+        // Distance-based look-ahead: ~30m ahead along the route.
+        // Fixed point count (+5) fails because a sharp bend packs many points
+        // into a small area — 5 points ahead might not even leave the bend,
+        // while on a straight 5 points covers hundreds of metres.
+        const lookDist = 30; // metres ahead to sample bearing
+        const refKm = cumulativeDist.length > snappedIdx ? cumulativeDist[snappedIdx] : 0;
+        let lookIdx = snappedIdx + 1;
+        while (lookIdx < routeCoords.length - 1 && cumulativeDist[lookIdx] - refKm < lookDist) {
+          lookIdx++;
+        }
         currentBearing = calcBearing(
           routeCoords[snappedIdx][1], routeCoords[snappedIdx][0],
-          routeCoords[lookAhead][1], routeCoords[lookAhead][0]
+          routeCoords[lookIdx][1], routeCoords[lookIdx][0]
         );
       }
     }
@@ -1860,10 +1869,20 @@ function moveMapNav(lat, lng) {
 
     const now = Date.now();
     const elapsed = now - lastEaseTime;
-    // GPS-only updates at ~1Hz: animate smoothly over the full interval
-    // Duration slightly longer than interval for overlap (no gaps)
-    const duration = Math.max(300, Math.min(1500, elapsed * 1.1));
     lastEaseTime = now;
+
+    // Speed-adaptive animation duration:
+    // Moving: smooth ~1s animation between GPS fixes
+    // Slowing: shorter animation so map doesn't overshoot past where you stopped
+    // Stopped: snap quickly to position (no sliding past junctions)
+    let duration;
+    if (smoothedSpeed < 1) {
+      duration = 200; // Nearly stopped — snap quickly
+    } else if (smoothedSpeed < 5) {
+      duration = Math.max(300, Math.min(800, elapsed * 0.8)); // Slow — shorter animation
+    } else {
+      duration = Math.max(400, Math.min(1200, elapsed * 1.1)); // Normal driving
+    }
 
     map.easeTo({
       center: [lng, lat],
@@ -2461,6 +2480,18 @@ async function autoReroute() {
       travelledIdx = bestI;
       snappedLat = routeCoords[bestI][1];
       snappedLng = routeCoords[bestI][0];
+
+      // Reset bearing to new route direction so map faces the right way immediately
+      if (bestI < routeCoords.length - 2) {
+        const lookAhead = Math.min(bestI + 5, routeCoords.length - 1);
+        currentBearing = calcBearing(
+          routeCoords[bestI][1], routeCoords[bestI][0],
+          routeCoords[lookAhead][1], routeCoords[lookAhead][0]
+        );
+        // Also snap displayBearing so smoothBearing doesn't slowly rotate from old direction
+        displayBearing = currentBearing;
+      }
+
       moveMapNav(snappedLat, snappedLng);
     }
 
