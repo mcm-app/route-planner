@@ -1592,8 +1592,9 @@ function smoothBearing(target) {
   // Handle wrap-around — take the shortest path
   if (diff > 180) diff -= 360;
   if (diff < -180) diff += 360;
-  // Lerp toward target (0.12 gives smooth ~1s convergence)
-  displayBearing += diff * 0.12;
+  // Lerp toward target — 0.4 at ~1Hz GPS gives smooth ~1s convergence
+  // (was 0.12 when called 5×/sec by dead reckoning)
+  displayBearing += diff * 0.4;
   // Normalize to 0-360
   displayBearing = ((displayBearing % 360) + 360) % 360;
   return displayBearing;
@@ -1625,6 +1626,7 @@ function onGps(pos) {
   if (isNav) updateSpeedDisplay();
 
   if (isNav && routeCoords && routeCoords.length > 1) {
+    const prevIdx = snappedIdx;
     const distFromRoute = snapToRoute(currentLat, currentLng);
 
     if (distFromRoute > OFF_ROUTE_DIST) {
@@ -1635,22 +1637,28 @@ function onGps(pos) {
     }
 
     // Only update bearing when clearly moving — GPS bearing is unreliable below ~3m/s
-    // and causes map drift and rotation at low speed / stationary
-    // Use lastGpsSnapIdx (GPS ground truth) for bearing, not dead-reckoned snappedIdx
-    if (currentSpeed > 2.5 && lastGpsSnapIdx < routeCoords.length - 2) {
-      const lookAhead = Math.min(lastGpsSnapIdx + 5, routeCoords.length - 1);
-      currentBearing = calcBearing(
-        routeCoords[lastGpsSnapIdx][1], routeCoords[lastGpsSnapIdx][0],
-        routeCoords[lookAhead][1], routeCoords[lookAhead][0]
-      );
+    // and causes map drift and rotation at low speed / stationary.
+    // Use route direction at snapped position for bearing.
+    // IMPORTANT: a backward position correction must NOT flip the bearing —
+    // only update bearing when moving forward along the route.
+    if (currentSpeed > 2.5 && snappedIdx < routeCoords.length - 2) {
+      // Only update bearing if we moved forward or stayed put — never on backward correction
+      if (snappedIdx >= prevIdx) {
+        const lookAhead = Math.min(snappedIdx + 5, routeCoords.length - 1);
+        currentBearing = calcBearing(
+          routeCoords[snappedIdx][1], routeCoords[snappedIdx][0],
+          routeCoords[lookAhead][1], routeCoords[lookAhead][0]
+        );
+      }
     }
 
     moveMapNav(snappedLat, snappedLng);
     updateTravelledRoute(snappedLat, snappedLng);
     updateRouteBarPosition(snappedLat, snappedLng);
 
-    clearInterval(deadReckonTimer);
-    deadReckonTimer = setInterval(deadReckon, 200);
+    // NO dead reckoning — GPS-only positioning. The map animates smoothly
+    // between GPS fixes via easeTo duration. This eliminates the oscillation
+    // between dead-reckoned and GPS positions.
   } else {
     showUserDot(currentLat, currentLng);
 
@@ -1667,20 +1675,42 @@ function onGps(pos) {
 }
 
 function snapToRoute(lat, lng) {
-  // GPS is ground truth. Search from LAST GPS POSITION, not from dead-reckoned position.
-  // This prevents dead reckoning drift from compounding — each GPS fix corrects
-  // the position relative to where GPS last confirmed we were.
+  // GPS is ground truth. Search from last GPS position using DISTANCE-BASED window
+  // (metres along the route, not point count — a roundabout has many points in a
+  // small area while a straight has few over a long distance).
   //
-  // Search both forward AND slightly backward from last GPS position:
-  // - Forward: normal travel
-  // - Backward: handles GPS noise and dead reckoning overshoot
-  const searchStart = Math.max(0, lastGpsSnapIdx - 8);
-  const searchEnd = Math.min(routeCoords.length - 1, lastGpsSnapIdx + 60);
+  // Window: 50m backward, 200m forward from lastGpsSnapIdx along route.
+  // Falls back to full scan if cumulativeDist isn't ready.
+  const refDist = (cumulativeDist.length > lastGpsSnapIdx) ? cumulativeDist[lastGpsSnapIdx] : 0;
+  const backwardLimit = refDist - 50;   // 50m behind
+  const forwardLimit = refDist + 200;   // 200m ahead
+
+  let searchStart = 0, searchEnd = routeCoords.length - 1;
+  if (cumulativeDist.length === routeCoords.length) {
+    // Binary-ish search for window bounds using cumulativeDist
+    for (let i = lastGpsSnapIdx; i >= 0; i--) {
+      if (cumulativeDist[i] < backwardLimit) { searchStart = i; break; }
+      searchStart = i;
+    }
+    for (let i = lastGpsSnapIdx; i < routeCoords.length; i++) {
+      if (cumulativeDist[i] > forwardLimit) { searchEnd = i; break; }
+      searchEnd = i;
+    }
+  }
 
   let bestDist = Infinity, bestIdx = lastGpsSnapIdx;
   for (let i = searchStart; i <= searchEnd; i++) {
     const d = haversine(lat, lng, routeCoords[i][1], routeCoords[i][0]);
     if (d < bestDist) { bestDist = d; bestIdx = i; }
+  }
+
+  // If the best match is far from the GPS position, do a full route scan
+  // (handles reroute recovery, large GPS jumps, or route doubling back)
+  if (bestDist > 80) {
+    for (let i = 0; i < routeCoords.length; i++) {
+      const d = haversine(lat, lng, routeCoords[i][1], routeCoords[i][0]);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    }
   }
 
   // Update GPS ground truth
@@ -1830,10 +1860,9 @@ function moveMapNav(lat, lng) {
 
     const now = Date.now();
     const elapsed = now - lastEaseTime;
-    // Duration matches the update interval — smooth but not laggy
-    // Dead reckoning: 200ms intervals → 300ms animation (slight overlap for smoothness)
-    // GPS fix: ~1000ms intervals → 1200ms animation
-    const duration = Math.max(250, Math.min(1500, elapsed * 1.2));
+    // GPS-only updates at ~1Hz: animate smoothly over the full interval
+    // Duration slightly longer than interval for overlap (no gaps)
+    const duration = Math.max(300, Math.min(1500, elapsed * 1.1));
     lastEaseTime = now;
 
     map.easeTo({
@@ -1842,7 +1871,7 @@ function moveMapNav(lat, lng) {
       pitch: 60,
       zoom: currentNavZoom,
       duration: duration,
-      easing: t => t,
+      easing: t => t * (2 - t), // ease-out for smooth deceleration
       essential: true,
       padding: { top: Math.round(window.innerHeight * 0.4), bottom: 0, left: 0, right: 0 }
     });
@@ -2117,7 +2146,7 @@ function toggleNav() {
     interpFraction = 0;
     lastGpsSnapIdx = 0;
     travelledIdx = 0;
-    deadReckonTimer = setInterval(deadReckon, 200);
+    // Dead reckoning disabled — GPS-only positioning for diagnostic testing
     btn.textContent = '■ Stop';
     btn.classList.add('active');
     document.getElementById('topPanel').classList.remove('collapsed');
@@ -2435,14 +2464,11 @@ async function autoReroute() {
       moveMapNav(snappedLat, snappedLng);
     }
 
-    // Restart dead reckoning
-    deadReckonTimer = setInterval(deadReckon, 200);
+    // Dead reckoning disabled — GPS-only positioning
 
     console.log('Reroute complete');
   } catch (e) {
     console.error('Reroute error:', e);
-    // Restart dead reckoning even on error
-    deadReckonTimer = setInterval(deadReckon, 200);
   }
 
   isRerouting = false;
