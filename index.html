@@ -878,6 +878,103 @@ map.on('dragstart', () => {
   if (isNav) userDragged = true;
 });
 
+// ── Long-press on map to set destination ──
+let longPressTimer = null;
+let longPressCoord = null;
+let longPressMoved = false;
+
+function startLongPress(e) {
+  if (isNav) return; // Don't interfere during navigation
+  longPressMoved = false;
+  const lngLat = e.lngLat;
+  longPressCoord = lngLat;
+  clearTimeout(longPressTimer);
+  longPressTimer = setTimeout(() => {
+    if (!longPressMoved) onLongPress(lngLat);
+  }, 500);
+}
+
+function cancelLongPress() {
+  longPressMoved = true;
+  clearTimeout(longPressTimer);
+}
+
+map.on('mousedown', e => startLongPress(e));
+map.on('touchstart', e => {
+  if (e.originalEvent.touches.length === 1) {
+    const pt = map.unproject([e.originalEvent.touches[0].clientX, e.originalEvent.touches[0].clientY]);
+    startLongPress({ lngLat: pt });
+  }
+});
+map.on('mousemove', cancelLongPress);
+map.on('touchmove', cancelLongPress);
+map.on('mouseup', () => clearTimeout(longPressTimer));
+map.on('touchend', () => clearTimeout(longPressTimer));
+
+// Drop-pin marker for long-press destination
+let dropPinMarker = null;
+
+function onLongPress(lngLat) {
+  // Visual feedback — drop a pin
+  if (dropPinMarker) dropPinMarker.remove();
+  const pinEl = document.createElement('div');
+  pinEl.innerHTML = `<svg width="32" height="42" viewBox="0 0 32 42">
+    <path d="M16 0C7.2 0 0 7.2 0 16c0 12 16 26 16 26s16-14 16-26C32 7.2 24.8 0 16 0z" fill="#e53935"/>
+    <circle cx="16" cy="15" r="6" fill="#fff"/>
+  </svg>`;
+  pinEl.style.cursor = 'pointer';
+  dropPinMarker = new maplibregl.Marker({ element: pinEl, anchor: 'bottom' })
+    .setLngLat([lngLat.lng, lngLat.lat]).addTo(map);
+
+  // Reverse geocode the tapped location
+  const lat = lngLat.lat.toFixed(6);
+  const lng = lngLat.lng.toFixed(6);
+  fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18`)
+    .then(r => r.json())
+    .then(data => {
+      const label = data.display_name || `${lat}, ${lng}`;
+      // Short label: road + town or just first two parts
+      const addr = data.address || {};
+      const shortParts = [addr.road, addr.village || addr.town || addr.city || addr.hamlet].filter(Boolean);
+      const shortLabel = shortParts.length ? shortParts.join(', ') : label.split(',').slice(0, 2).join(',').trim();
+
+      setLongPressDestination(+lat, +lng, shortLabel);
+    })
+    .catch(() => {
+      setLongPressDestination(+lat, +lng, `${lat}, ${lng}`);
+    });
+}
+
+function setLongPressDestination(lat, lng, label) {
+  // Set as destination (last stop)
+  const endStop = stops[stops.length - 1];
+  endStop.lat = lat;
+  endStop.lng = lng;
+  endStop.label = label;
+  endStop.isGps = false;
+  render();
+  checkReady();
+
+  // Show the panel so user can see the destination is set
+  const panel = document.getElementById('topPanel');
+  panel.classList.remove('hidden');
+  panel.classList.remove('collapsed');
+
+  // If start location isn't set, auto-fill with GPS
+  const startStop = stops[0];
+  if (startStop.lat === null && currentLat !== null) {
+    setStopToGps(startStop.id);
+  }
+
+  // Flash the Go button to draw attention
+  const goBtn = document.getElementById('goBtn');
+  if (!goBtn.disabled) {
+    goBtn.style.transition = 'transform 0.15s';
+    goBtn.style.transform = 'scale(1.15)';
+    setTimeout(() => { goBtn.style.transform = ''; }, 300);
+  }
+}
+
 function recentreMap() {
   userDragged = false;
   recentreLock = true;
@@ -2540,6 +2637,8 @@ function clearRoute() {
   routeMarkers.forEach(m => m.remove());
   routeMarkers.length = 0;
 
+  if (dropPinMarker) { dropPinMarker.remove(); dropPinMarker = null; }
+
   routeCoords = null;
   routeSteps = [];
   routePOIs = [];
@@ -2718,6 +2817,7 @@ function calcRoute() {
   const ttKey = getTTKey();
   if (!ttKey) return;
 
+  if (dropPinMarker) { dropPinMarker.remove(); dropPinMarker = null; }
   document.getElementById('spin').classList.add('on');
 
   // Build TomTom route coordinates: lat,lng:lat,lng
