@@ -361,16 +361,16 @@
   /* Speed camera approach warning */
   #cameraWarning {
     position: absolute; bottom: 50%; left: 10px; transform: translateY(50%);
-    z-index: 1250; display: none; align-items: center; gap: 10px;
-    background: rgba(40,0,0,0.92); padding: 10px 18px;
-    border-radius: 12px; border: 2px solid #ff3b30;
+    z-index: 1250; display: none; align-items: center; gap: 14px;
+    background: rgba(40,0,0,0.92); padding: 14px 22px;
+    border-radius: 14px; border: 2px solid #ff3b30;
     box-shadow: 0 4px 20px rgba(255,59,48,0.4);
     backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   }
   #cameraWarning.visible { display: flex; }
-  .cam-warn-icon { width: 40px; height: 40px; flex-shrink: 0; border-radius: 50%; }
-  .cam-warn-dist { font-size: 24px; font-weight: 900; color: #ff3b30; }
-  .cam-warn-unit { font-size: 12px; font-weight: 700; color: rgba(255,255,255,0.6); }
+  .cam-warn-icon { width: 60px; height: 60px; flex-shrink: 0; border-radius: 50%; }
+  .cam-warn-dist { font-size: 36px; font-weight: 900; color: #ff3b30; }
+  .cam-warn-unit { font-size: 16px; font-weight: 700; color: rgba(255,255,255,0.6); }
   .rb-dist-label {
     font-size: 9px; color: var(--muted); margin-top: 2px;
     text-align: center; flex-shrink: 0;
@@ -387,23 +387,35 @@
     box-shadow: 0 2px 16px rgba(0,0,0,0.5);
     border: none; overflow: hidden;
   }
-  /* Main turn card */
+  /* Main turn card — 40% larger */
   .turn-main {
-    width: 240px; border-radius: 4px; overflow: hidden;
+    width: 336px; border-radius: 6px; overflow: hidden;
   }
   .turn-icon-bar {
-    background: #1b3a6b; padding: 14px 16px;
-    display: flex; align-items: center; gap: 14px;
+    background: #1b3a6b; padding: 18px 20px;
+    display: flex; align-items: center; gap: 18px;
   }
-  .turn-icon-bar svg { width: 48px; height: 48px; flex-shrink: 0; }
+  .turn-icon-bar svg { width: 68px; height: 68px; flex-shrink: 0; }
   .turn-dist {
-    font-size: 32px; font-weight: 900; color: #fff; line-height: 1;
+    font-size: 46px; font-weight: 900; color: #fff; line-height: 1;
   }
-  .turn-dist-unit { font-size: 14px; font-weight: 600; color: rgba(255,255,255,0.75); margin-left: 2px; }
+  .turn-dist-unit { font-size: 20px; font-weight: 600; color: rgba(255,255,255,0.75); margin-left: 3px; }
   .turn-instr {
-    padding: 10px 14px; font-size: 15px; color: #fff; font-weight: 700;
+    padding: 12px 18px; font-size: 20px; color: #fff; font-weight: 700;
     line-height: 1.35; white-space: normal; background: #1b3a6b;
   }
+  .turn-lanes {
+    display: flex; gap: 4px; padding: 8px 18px 12px; background: #1b3a6b;
+  }
+  .turn-lane {
+    width: 36px; height: 36px; display: flex; align-items: center;
+    justify-content: center; border-radius: 6px;
+    background: rgba(255,255,255,0.12); border: 1.5px solid rgba(255,255,255,0.2);
+  }
+  .turn-lane.follow {
+    background: var(--accent); border-color: var(--accent);
+  }
+  .turn-lane svg { width: 22px; height: 22px; }
   /* Then card — compact, sits right next to main */
   .turn-then {
     width: 72px; border-radius: 4px; overflow: hidden;
@@ -541,11 +553,11 @@
     .add-btn { padding: 4px 8px; font-size: 11px; }
     .go-btn { padding: 5px 14px; font-size: 12px; }
     #turnBubble { bottom: 8px; max-width: 200px; padding: 6px 10px; }
-    .turn-main { width: 200px; }
-    .turn-icon-bar { padding: 10px 12px; }
-    .turn-icon-bar svg { width: 36px; height: 36px; }
-    .turn-dist { font-size: 24px; }
-    .turn-instr { padding: 6px 10px; font-size: 13px; }
+    .turn-main { width: 280px; }
+    .turn-icon-bar { padding: 14px 16px; }
+    .turn-icon-bar svg { width: 52px; height: 52px; }
+    .turn-dist { font-size: 34px; }
+    .turn-instr { padding: 8px 14px; font-size: 17px; }
     .turn-then { width: 56px; }
     .turn-then-icon svg { width: 28px; height: 28px; }
     #laneGuidance { bottom: 16px; }
@@ -653,6 +665,7 @@
       </div>
     </div>
     <div class="turn-instr" id="turnInstr"></div>
+    <div class="turn-lanes" id="turnLanes" style="display:none"></div>
   </div>
   <div class="turn-card turn-then" id="turnThen" style="display:none">
     <div class="turn-then-label">then</div>
@@ -716,8 +729,6 @@
     </svg>
   </button>
 </div>
-
-<div id="laneGuidance"></div>
 
 <div id="poiPopup">
   <div class="poi-header">
@@ -2161,6 +2172,7 @@ function toggleNav() {
     interpFraction = 0;
     lastGpsSnapIdx = 0;
     travelledIdx = 0;
+    activeCameraIdx = -1;
     // Dead reckoning disabled — GPS-only positioning for diagnostic testing
     btn.textContent = '■ Stop';
     btn.classList.add('active');
@@ -2217,7 +2229,7 @@ function toggleNav() {
     document.getElementById('speedWidget').classList.remove('visible');
     document.getElementById('navInfoBar').classList.remove('visible');
     document.getElementById('navBottomBar').classList.remove('visible');
-    document.getElementById('laneGuidance').classList.remove('visible');
+    const tl1 = document.getElementById('turnLanes'); if (tl1) tl1.style.display = 'none';
     document.getElementById('summary').classList.add('visible');
     document.getElementById('recentreBtn').style.display = '';
     document.getElementById('viewToggle').style.display = '';
@@ -2461,6 +2473,7 @@ async function autoReroute() {
     interpFraction = 0;
     lastGpsSnapIdx = 0;
     travelledIdx = 0;
+    activeCameraIdx = -1;
     offRouteCount = 0;
     hideTurnHighlight();
 
@@ -2549,7 +2562,7 @@ function clearRoute() {
     document.getElementById('cameraWarning').classList.remove('visible');
     document.getElementById('navInfoBar').classList.remove('visible');
     document.getElementById('navBottomBar').classList.remove('visible');
-    document.getElementById('laneGuidance').classList.remove('visible');
+    const tl2 = document.getElementById('turnLanes'); if (tl2) tl2.style.display = 'none';
     document.getElementById('recentreBtn').style.display = '';
     document.getElementById('viewToggle').style.display = '';
     document.getElementById('settingsBtn').style.display = '';
@@ -3199,52 +3212,80 @@ function arrowSvg(pathD) {
 }
 
 function roundaboutSvg(exitNum) {
-  // Draw a roundabout circle with entry from bottom, exit highlighted
-  // Exit positions: 1=first exit (left/9 o'clock area), 2=straight (12), 3=right (3 o'clock), etc.
-  const cx = 24, cy = 22, r = 11;
-  // Entry point at bottom (6 o'clock)
-  const entryAngle = 90; // degrees, 0=right, 90=bottom
+  // Clear roundabout icon: circle with road arm stubs, blue highlighted exit
+  const cx = 24, cy = 22, r = 10;
+  const armLen = 12; // road stub length from circle
+  const armW = 4;    // road stub width
 
-  // Map exit numbers to approximate angles (clockwise from entry)
-  // Exit 1 ≈ 10 o'clock, Exit 2 ≈ 12 o'clock, Exit 3 ≈ 2 o'clock, Exit 4 ≈ 9 o'clock
-  const exitAngles = {
-    1: -30,   // ~10 o'clock
-    2: -90,   // 12 o'clock (straight)
-    3: -150,  // ~2 o'clock
-    4: -210,  // ~8 o'clock (essentially going back)
-    5: -250,
-    6: -300
+  // Road arms at compass positions (degrees: 0=right/3 o'clock, clockwise)
+  // Entry is always at bottom (180°=6 o'clock)
+  const armAngles = [0, 60, 120, 180, 240, 300]; // 6 arms evenly spaced
+
+  // Map exit number to arm angle (clockwise from entry at 180°)
+  // Exit 1 = first exit left of entry = 240° (8 o'clock)
+  // Exit 2 = straight ahead = 0° (3 o'clock) — but for UK/left-hand, first exit is left
+  // TomTom exit numbering: 1=first left, 2=straight, 3=right
+  const exitAngleMap = {
+    1: 300,  // ~10 o'clock (first exit, left-ish)
+    2: 0,    // 3 o'clock (straight through)
+    3: 60,   // ~2 o'clock
+    4: 120,  // ~4 o'clock
+    5: 240,  // ~8 o'clock
+    6: 300
   };
-  const exitAngle = exitAngles[exitNum] || exitAngles[2] || -90;
-  const exitRad = exitAngle * Math.PI / 180;
-  const ex = cx + r * Math.cos(exitRad);
-  const ey = cy + r * Math.sin(exitRad);
+  const exitArmAngle = exitAngleMap[exitNum] || 0;
 
-  // Arrow tip extending from roundabout at exit
-  const arrowLen = 10;
-  const ax = cx + (r + arrowLen) * Math.cos(exitRad);
-  const ay = cy + (r + arrowLen) * Math.sin(exitRad);
+  // Build arm stubs
+  let arms = '';
+  for (const angle of armAngles) {
+    const rad = angle * Math.PI / 180;
+    const x1 = cx + r * Math.cos(rad);
+    const y1 = cy + r * Math.sin(rad);
+    const x2 = cx + (r + armLen) * Math.cos(rad);
+    const y2 = cy + (r + armLen) * Math.sin(rad);
+    const isExit = (angle === exitArmAngle);
+    const isEntry = (angle === 180);
+    const color = isExit ? '#4a9eff' : '#fff';
+    const opacity = (isExit || isEntry) ? '1' : '0.35';
+    arms += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${color}" stroke-width="${armW}" stroke-linecap="round" opacity="${opacity}"/>`;
+  }
 
-  // Arrowhead
-  const headAngle = exitRad;
-  const hl = 5;
-  const ah1x = ax - hl * Math.cos(headAngle - 0.5);
-  const ah1y = ay - hl * Math.sin(headAngle - 0.5);
-  const ah2x = ax - hl * Math.cos(headAngle + 0.5);
-  const ah2y = ay - hl * Math.sin(headAngle + 0.5);
+  // Blue arrow on exit arm
+  const exitRad = exitArmAngle * Math.PI / 180;
+  const ax = cx + (r + armLen) * Math.cos(exitRad);
+  const ay = cy + (r + armLen) * Math.sin(exitRad);
+  const hl = 6;
+  const ah1x = ax - hl * Math.cos(exitRad - 0.5);
+  const ah1y = ay - hl * Math.sin(exitRad - 0.5);
+  const ah2x = ax - hl * Math.cos(exitRad + 0.5);
+  const ah2y = ay - hl * Math.sin(exitRad + 0.5);
 
-  // Entry arrow from bottom
-  const entryStartY = cy + r + 12;
+  // Entry arrow (from bottom, pointing in)
+  const entryTipY = cy + r;
+  const entryStartY = cy + r + armLen;
+
+  // Arc on circle showing travel path from entry to exit (clockwise for UK roundabouts)
+  // Draw a thicker blue arc from entry point to exit point
+  const entryAngleDeg = 180;
+  let arcSweep = exitArmAngle - entryAngleDeg;
+  if (arcSweep < 0) arcSweep += 360;
+  if (arcSweep === 0) arcSweep = 360;
+
+  const arcStartRad = entryAngleDeg * Math.PI / 180;
+  const arcEndRad = exitArmAngle * Math.PI / 180;
+  const arcX1 = cx + r * Math.cos(arcStartRad);
+  const arcY1 = cy + r * Math.sin(arcStartRad);
+  const arcX2 = cx + r * Math.cos(arcEndRad);
+  const arcY2 = cy + r * Math.sin(arcEndRad);
+  const largeArc = arcSweep > 180 ? 1 : 0;
 
   return `<svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <circle cx="${cx}" cy="${cy}" r="${r}" stroke="rgba(255,255,255,0.4)" stroke-width="3" fill="none"/>
-    <line x1="${cx}" y1="${entryStartY}" x2="${cx}" y2="${cy + r}" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
-    <circle cx="${cx}" cy="${cy}" r="${r}" stroke="#fff" stroke-width="3" fill="none"
-      stroke-dasharray="${2 * Math.PI * r}" stroke-dashoffset="${2 * Math.PI * r * 0.5}"
-      transform="rotate(${entryAngle} ${cx} ${cy})" opacity="0"/>
-    <line x1="${ex.toFixed(1)}" y1="${ey.toFixed(1)}" x2="${ax.toFixed(1)}" y2="${ay.toFixed(1)}" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
-    <polygon points="${ax.toFixed(1)},${ay.toFixed(1)} ${ah1x.toFixed(1)},${ah1y.toFixed(1)} ${ah2x.toFixed(1)},${ah2y.toFixed(1)}" fill="#fff"/>
-    ${exitNum ? `<text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="#fff" font-size="12" font-weight="800" font-family="sans-serif">${exitNum}</text>` : ''}
+    <circle cx="${cx}" cy="${cy}" r="${r}" stroke="rgba(255,255,255,0.35)" stroke-width="2.5" fill="none"/>
+    ${arms}
+    <path d="M${arcX1.toFixed(1)},${arcY1.toFixed(1)} A${r},${r} 0 ${largeArc} 0 ${arcX2.toFixed(1)},${arcY2.toFixed(1)}" stroke="#4a9eff" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <polygon points="${ax.toFixed(1)},${ay.toFixed(1)} ${ah1x.toFixed(1)},${ah1y.toFixed(1)} ${ah2x.toFixed(1)},${ah2y.toFixed(1)}" fill="#4a9eff"/>
+    <line x1="${cx}" y1="${entryStartY}" x2="${cx}" y2="${entryTipY}" stroke="#fff" stroke-width="${armW}" stroke-linecap="round"/>
+    ${exitNum ? `<text x="${cx}" y="${cy + 4}" text-anchor="middle" fill="#fff" font-size="11" font-weight="900" font-family="sans-serif">${exitNum}</text>` : ''}
   </svg>`;
 }
 
@@ -3258,21 +3299,44 @@ function fmtTurnDist(m) {
   return { val: yds.toString(), unit: 'yds' };
 }
 
-// ── Speed camera approach warning ──
+// ── Speed camera approach warning (with hysteresis) ──
+let activeCameraIdx = -1; // Track which camera we're warning about — once shown, stays until passed
+
 function updateCameraWarning(lat, lng) {
   const camToggle = document.getElementById('showCameras');
   if (!routeCameras.length || (camToggle && !camToggle.checked)) {
     document.getElementById('cameraWarning').classList.remove('visible');
+    activeCameraIdx = -1;
     return;
   }
 
-  // Find the nearest upcoming camera (ahead on route, using travelledIdx so
-  // passed cameras never reappear even if GPS briefly snaps backward)
+  const warnEl = document.getElementById('cameraWarning');
+
+  // If we have an active camera warning, check if we've passed it
+  if (activeCameraIdx >= 0) {
+    const activeCam = routeCameras.find(c => c.nearestIdx === activeCameraIdx);
+    if (!activeCam || activeCam.nearestIdx <= travelledIdx + 2) {
+      // Passed it — clear and look for next
+      activeCameraIdx = -1;
+      warnEl.classList.remove('visible');
+    } else {
+      // Still approaching — update distance countdown
+      const routeDistAhead = (cumulativeDist.length > activeCam.nearestIdx && cumulativeDist.length > snappedIdx)
+        ? cumulativeDist[activeCam.nearestIdx] - cumulativeDist[snappedIdx] : 0;
+      if (routeDistAhead > 0) {
+        const d = fmtTurnDist(routeDistAhead);
+        document.getElementById('camWarnDist').textContent = d.val;
+        document.getElementById('camWarnUnit').textContent = d.unit;
+        warnEl.classList.add('visible');
+        return; // Keep showing — don't search for another
+      }
+    }
+  }
+
+  // Find the nearest upcoming camera
   let nearestCam = null, nearestDist = Infinity;
   for (const cam of routeCameras) {
-    // Only cameras well ahead of the furthest confirmed position
     if (cam.nearestIdx <= travelledIdx + 2) continue;
-    // Use route distance, not straight-line distance, for accurate "ahead" check
     const routeDistAhead = (cumulativeDist.length > cam.nearestIdx && cumulativeDist.length > snappedIdx)
       ? cumulativeDist[cam.nearestIdx] - cumulativeDist[snappedIdx] : 0;
     if (routeDistAhead > 0 && routeDistAhead < nearestDist) {
@@ -3281,9 +3345,9 @@ function updateCameraWarning(lat, lng) {
     }
   }
 
-  const warnEl = document.getElementById('cameraWarning');
-  // Show warning when within 500m route distance of an upcoming camera
+  // Show warning when within 500m — once shown, hysteresis keeps it up
   if (nearestCam && nearestDist < 500) {
+    activeCameraIdx = nearestCam.nearestIdx; // Lock onto this camera
     const d = fmtTurnDist(nearestDist);
     document.getElementById('camWarnDist').textContent = d.val;
     document.getElementById('camWarnUnit').textContent = d.unit;
@@ -3321,8 +3385,9 @@ function updateNavInfo() {
 
 // ── Lane guidance display ──
 function updateLaneGuidance() {
+  const turnLanesEl = document.getElementById('turnLanes');
   if (!isNav || !laneSections.length) {
-    document.getElementById('laneGuidance').classList.remove('visible');
+    if (turnLanesEl) turnLanesEl.style.display = 'none';
     return;
   }
 
@@ -3335,20 +3400,20 @@ function updateLaneGuidance() {
     }
   }
 
-  const el = document.getElementById('laneGuidance');
+  if (!turnLanesEl) return;
   if (!activeLanes || activeLanes.length === 0) {
-    el.classList.remove('visible');
+    turnLanesEl.style.display = 'none';
     return;
   }
 
-  // Build lane arrows
-  el.innerHTML = activeLanes.map(lane => {
+  // Build lane arrows inside the turn popup
+  turnLanesEl.innerHTML = activeLanes.map(lane => {
     const isFollow = lane.follow;
     const dir = (lane.directions && lane.directions[0]) || 'STRAIGHT';
     const svg = laneArrowSvg(dir);
-    return `<div class="lane-arrow${isFollow ? ' follow' : ''}">${svg}</div>`;
+    return `<div class="turn-lane${isFollow ? ' follow' : ''}">${svg}</div>`;
   }).join('');
-  el.classList.add('visible');
+  turnLanesEl.style.display = 'flex';
 }
 
 function laneArrowSvg(dir) {
