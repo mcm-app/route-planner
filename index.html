@@ -360,7 +360,7 @@
   .toggle-switch input:checked + .toggle-slider::before { transform: translateX(20px); }
   /* Speed camera approach warning */
   #cameraWarning {
-    position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%);
+    position: absolute; bottom: 50%; left: 10px; transform: translateY(50%);
     z-index: 1250; display: none; align-items: center; gap: 10px;
     background: rgba(40,0,0,0.92); padding: 10px 18px;
     border-radius: 12px; border: 2px solid #ff3b30;
@@ -1072,7 +1072,7 @@ function searchRoutePOIs() {
     routePOIs = filtered;
 
     console.log(`POIs on route: ${routePOIs.length}`);
-    showToast(`Found ${routePOIs.length} POIs along route`);
+    if (!isNav) showToast(`Found ${routePOIs.length} POIs along route`);
     renderRouteBar();
 
     // Now try Overpass for speed cameras (optional — silent failure)
@@ -1081,7 +1081,7 @@ function searchRoutePOIs() {
   .catch(err => {
     clearTimeout(timeoutId);
     console.warn('TomTom Along Route Search failed:', err);
-    showToast('POI search failed — check API key or connection');
+    if (!isNav) showToast('POI search failed — check API key or connection');
     renderRouteBar();
     // Still try cameras
     searchRouteCameras();
@@ -1231,7 +1231,7 @@ function searchRouteCameras() {
         applyCameraElements(elements, 'live');
 
         if (routeCameras.length > 0) {
-          showToast(`Found ${routeCameras.length} speed cameras`);
+          if (!isNav) showToast(`Found ${routeCameras.length} speed cameras`);
         }
       })
       .catch(err => {
@@ -1259,7 +1259,7 @@ function loadCamerasFromCache() {
     applyCameraElements(cache.elements || [], 'cache');
     updateCameraCacheAgeDisplay();
     if (routeCameras.length > 0 && !isNav) {
-      showToast(`${routeCameras.length} cameras from cache`);
+      if (!isNav) showToast(`${routeCameras.length} cameras from cache`);
     }
   } catch(e) {
     console.log('Failed to load camera cache:', e.message);
@@ -1571,7 +1571,7 @@ let currentSpeedKmh = 0;
 let lastGpsTime = 0;
 let deadReckonTimer = null;
 const GPS_TIMEOUT = 5000;
-const OFF_ROUTE_DIST = 40;  // Metres from route to consider off-route
+const OFF_ROUTE_DIST = 30;  // Metres from route to consider off-route
 let offRouteCount = 0;
 let isRerouting = false;
 let turnHighlightStepIdx = -1; // Route index of the currently highlighted turn
@@ -1638,26 +1638,22 @@ function onGps(pos) {
       offRouteCount = 0;
     }
 
-    // Only update bearing when clearly moving — GPS bearing is unreliable below ~3m/s
-    // and causes map drift and rotation at low speed / stationary.
-    // IMPORTANT: a backward position correction must NOT flip the bearing —
-    // only update bearing when moving forward along the route.
-    if (currentSpeed > 2.5 && snappedIdx < routeCoords.length - 2) {
-      if (snappedIdx >= prevIdx) {
-        // Distance-based look-ahead: ~30m ahead along the route.
-        // Fixed point count (+5) fails because a sharp bend packs many points
-        // into a small area — 5 points ahead might not even leave the bend,
-        // while on a straight 5 points covers hundreds of metres.
-        const lookDist = 30; // metres ahead to sample bearing
-        const refKm = cumulativeDist.length > snappedIdx ? cumulativeDist[snappedIdx] : 0;
-        let lookIdx = snappedIdx + 1;
-        while (lookIdx < routeCoords.length - 1 && cumulativeDist[lookIdx] - refKm < lookDist) {
-          lookIdx++;
+    // Bearing from GPS heading (course over ground) — this is the actual direction
+    // the device is moving, not where the route says to go. This means:
+    // - U-turns are detected immediately (GPS heading flips)
+    // - Map doesn't rotate before you've actually turned at a junction
+    // - Sharp bends rotate the map when YOU turn, not when you approach the bend
+    // Only trust GPS heading when moving (unreliable below ~3 m/s).
+    if (currentSpeed > 2.5) {
+      const gpsHeading = pos.coords.heading;
+      if (gpsHeading !== null && gpsHeading >= 0 && !isNaN(gpsHeading)) {
+        currentBearing = gpsHeading;
+      } else if (prevPos) {
+        // Fallback: calculate bearing from consecutive GPS positions
+        const d = haversine(prevPos.lat, prevPos.lng, currentLat, currentLng);
+        if (d > 3) {
+          currentBearing = calcBearing(prevPos.lat, prevPos.lng, currentLat, currentLng);
         }
-        currentBearing = calcBearing(
-          routeCoords[snappedIdx][1], routeCoords[snappedIdx][0],
-          routeCoords[lookIdx][1], routeCoords[lookIdx][0]
-        );
       }
     }
 
@@ -3270,20 +3266,23 @@ function updateCameraWarning(lat, lng) {
     return;
   }
 
-  // Find the nearest upcoming camera (ahead on route)
+  // Find the nearest upcoming camera (ahead on route, using travelledIdx so
+  // passed cameras never reappear even if GPS briefly snaps backward)
   let nearestCam = null, nearestDist = Infinity;
   for (const cam of routeCameras) {
-    // Only cameras ahead of current position
-    if (cam.nearestIdx <= snappedIdx) continue;
-    const d = haversine(lat, lng, cam.lat, cam.lng);
-    if (d < nearestDist) {
-      nearestDist = d;
+    // Only cameras well ahead of the furthest confirmed position
+    if (cam.nearestIdx <= travelledIdx + 2) continue;
+    // Use route distance, not straight-line distance, for accurate "ahead" check
+    const routeDistAhead = (cumulativeDist.length > cam.nearestIdx && cumulativeDist.length > snappedIdx)
+      ? cumulativeDist[cam.nearestIdx] - cumulativeDist[snappedIdx] : 0;
+    if (routeDistAhead > 0 && routeDistAhead < nearestDist) {
+      nearestDist = routeDistAhead;
       nearestCam = cam;
     }
   }
 
   const warnEl = document.getElementById('cameraWarning');
-  // Show warning when within 500m of a camera
+  // Show warning when within 500m route distance of an upcoming camera
   if (nearestCam && nearestDist < 500) {
     const d = fmtTurnDist(nearestDist);
     document.getElementById('camWarnDist').textContent = d.val;
