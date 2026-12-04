@@ -3734,6 +3734,9 @@ function handleIncomingDestination() {
     via.label = label;
     stops.splice(stops.length - 1, 0, via);
 
+    // Make sure start has GPS coords (page reloaded so GPS start needs refreshing)
+    autoSetStartToGps();
+
     // Reverse geocode for a nicer name if needed
     if (!destLabel) {
       fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18`)
