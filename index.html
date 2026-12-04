@@ -3659,6 +3659,53 @@ nightCheckTimer = setInterval(checkNightMode, 5 * 60 * 1000);
 // Handle shared content or URL parameters
 window.addEventListener('load', () => {
   const params = new URLSearchParams(window.location.search);
+
+  // Support separate lat/lng/label params (e.g. from PinPilot)
+  const destLat = params.get('dest_lat');
+  const destLng = params.get('dest_lng');
+  const destLabel = params.get('dest_label');
+  const autoRoute = params.get('auto_route') === '1';
+
+  if (destLat && destLng) {
+    history.replaceState(null, '', window.location.pathname);
+    const lat = parseFloat(destLat);
+    const lng = parseFloat(destLng);
+    if (!isNaN(lat) && !isNaN(lng)) {
+      const label = destLabel || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      const dest = stops[stops.length - 1];
+      dest.lat = lat; dest.lng = lng; dest.label = decodeURIComponent(label);
+      autoSetStartToGps();
+      render(); checkReady();
+      map.flyTo({ center: [lng, lat], zoom: 14, duration: 1000 });
+
+      // If no label provided, reverse geocode for a nicer name
+      if (!destLabel) {
+        fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18`)
+          .then(r => r.json()).then(data => {
+            const addr = data.address || {};
+            const parts = [addr.road, addr.village || addr.town || addr.city || addr.hamlet].filter(Boolean);
+            if (parts.length) {
+              dest.label = parts.join(', ');
+              render(); checkReady();
+            }
+          }).catch(() => {});
+      }
+
+      // Auto-calculate route if requested (waits for GPS fix)
+      if (autoRoute) {
+        const tryCalc = () => {
+          if (stops[0].lat !== null && stops[stops.length - 1].lat !== null) {
+            calcRoute();
+          } else {
+            setTimeout(tryCalc, 500);
+          }
+        };
+        setTimeout(tryCalc, 1000);
+      }
+      return;
+    }
+  }
+
   const shared = params.get('shared') || params.get('dest') || params.get('q');
   if (!shared) return;
 
