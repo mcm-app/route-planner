@@ -2691,7 +2691,7 @@ function clearRoute() {
 
 // ── Stops ──
 function makeStop(type) { return { id: uid++, lat: null, lng: null, label: '', type, isGps: false }; }
-function init() { stops = [makeStop('start'), makeStop('end')]; clearStopsStorage(); render(); }
+function init() { stops = [makeStop('start'), makeStop('end')]; render(); }
 
 function addVia() { stops.splice(stops.length - 1, 0, makeStop('via')); render(); }
 
