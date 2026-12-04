@@ -2654,6 +2654,8 @@ function clearRoute() {
   laneSections = [];
   routeTotalSeconds = 0;
   cumulativeDist = [];
+  clearStopsStorage();
+  lastHandledParams = '';
 
   document.getElementById('summary').classList.remove('visible');
   document.getElementById('routeBar').classList.remove('visible');
@@ -2689,7 +2691,7 @@ function clearRoute() {
 
 // ── Stops ──
 function makeStop(type) { return { id: uid++, lat: null, lng: null, label: '', type, isGps: false }; }
-function init() { stops = [makeStop('start'), makeStop('end')]; render(); }
+function init() { stops = [makeStop('start'), makeStop('end')]; clearStopsStorage(); render(); }
 
 function addVia() { stops.splice(stops.length - 1, 0, makeStop('via')); render(); }
 
@@ -3660,6 +3662,39 @@ nightCheckTimer = setInterval(checkNightMode, 5 * 60 * 1000);
 // so PinPilot can send multiple destinations (second one becomes a waypoint)
 let lastHandledParams = '';
 
+function saveStopsToStorage() {
+  try {
+    const data = stops.map(s => ({ type: s.type, lat: s.lat, lng: s.lng, label: s.label }));
+    localStorage.setItem('rp_stops', JSON.stringify(data));
+  } catch(e) {}
+}
+
+function loadStopsFromStorage() {
+  try {
+    const raw = localStorage.getItem('rp_stops');
+    if (!raw) return false;
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data) || data.length < 2) return false;
+    // Check the destination actually has coordinates
+    const dest = data[data.length - 1];
+    if (dest.lat === null || dest.lat === undefined) return false;
+    // Restore stops
+    stops.length = 0;
+    data.forEach((s, i) => {
+      const stop = makeStop(s.type || (i === 0 ? 'start' : i === data.length - 1 ? 'end' : 'via'));
+      stop.lat = s.lat;
+      stop.lng = s.lng;
+      stop.label = s.label || '';
+      stops.push(stop);
+    });
+    return true;
+  } catch(e) { return false; }
+}
+
+function clearStopsStorage() {
+  try { localStorage.removeItem('rp_stops'); } catch(e) {}
+}
+
 function handleIncomingDestination() {
   const params = new URLSearchParams(window.location.search);
   const destLat = params.get('dest_lat');
@@ -3680,11 +3715,19 @@ function handleIncomingDestination() {
   if (isNaN(lat) || isNaN(lng)) return false;
 
   const label = destLabel ? decodeURIComponent(destLabel) : `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+
+  // Check if we have existing stops in memory OR in localStorage (survives page reload)
+  let hasExistingDest = stops[stops.length - 1].lat !== null;
+  if (!hasExistingDest) {
+    // Page was reloaded — try restoring previous stops from localStorage
+    hasExistingDest = loadStopsFromStorage();
+    if (hasExistingDest) render();
+  }
+
   const endStop = stops[stops.length - 1];
 
-  // If the destination already has coordinates, insert as a via point before it
-  if (endStop.lat !== null) {
-    // Add a new via stop before the current destination
+  if (hasExistingDest) {
+    // Already have a destination — add new coords as a via point before it
     const via = makeStop('via');
     via.lat = lat;
     via.lng = lng;
@@ -3700,14 +3743,15 @@ function handleIncomingDestination() {
           if (parts.length) {
             via.label = parts.join(', ');
             render(); checkReady();
+            saveStopsToStorage();
           }
         }).catch(() => {});
     }
 
     render(); checkReady();
+    saveStopsToStorage();
     map.flyTo({ center: [lng, lat], zoom: 13, duration: 1000 });
 
-    // Show a brief toast so the user knows it was added as a waypoint
     showToast(`Waypoint added: ${label.split(',')[0]}`);
   } else {
     // First destination — set as end point
@@ -3723,11 +3767,13 @@ function handleIncomingDestination() {
           if (parts.length) {
             endStop.label = parts.join(', ');
             render(); checkReady();
+            saveStopsToStorage();
           }
         }).catch(() => {});
     }
 
     render(); checkReady();
+    saveStopsToStorage();
     map.flyTo({ center: [lng, lat], zoom: 14, duration: 1000 });
   }
 
