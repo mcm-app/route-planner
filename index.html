@@ -3656,69 +3656,121 @@ startGps();
 checkNightMode();
 nightCheckTimer = setInterval(checkNightMode, 5 * 60 * 1000);
 
-// Handle shared content or URL parameters
-window.addEventListener('load', () => {
-  const params = new URLSearchParams(window.location.search);
+// Handle shared content or URL parameters — works on load, pageshow, and focus
+// so PinPilot can send multiple destinations (second one becomes a waypoint)
+let lastHandledParams = '';
 
-  // Support separate lat/lng/label params (e.g. from PinPilot)
+function handleIncomingDestination() {
+  const params = new URLSearchParams(window.location.search);
   const destLat = params.get('dest_lat');
   const destLng = params.get('dest_lng');
   const destLabel = params.get('dest_label');
   const autoRoute = params.get('auto_route') === '1';
 
-  if (destLat && destLng) {
-    history.replaceState(null, '', window.location.pathname);
-    const lat = parseFloat(destLat);
-    const lng = parseFloat(destLng);
-    if (!isNaN(lat) && !isNaN(lng)) {
-      const label = destLabel || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-      const dest = stops[stops.length - 1];
-      dest.lat = lat; dest.lng = lng; dest.label = decodeURIComponent(label);
-      autoSetStartToGps();
-      render(); checkReady();
-      map.flyTo({ center: [lng, lat], zoom: 14, duration: 1000 });
+  if (!destLat || !destLng) return false;
 
-      // If no label provided, reverse geocode for a nicer name
-      if (!destLabel) {
-        fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18`)
-          .then(r => r.json()).then(data => {
-            const addr = data.address || {};
-            const parts = [addr.road, addr.village || addr.town || addr.city || addr.hamlet].filter(Boolean);
-            if (parts.length) {
-              dest.label = parts.join(', ');
-              render(); checkReady();
-            }
-          }).catch(() => {});
-      }
+  // Don't process the same params twice
+  const paramKey = `${destLat},${destLng}`;
+  if (paramKey === lastHandledParams) return false;
+  lastHandledParams = paramKey;
 
-      // Auto-calculate route if requested (waits for GPS fix)
-      if (autoRoute) {
-        const tryCalc = () => {
-          if (stops[0].lat !== null && stops[stops.length - 1].lat !== null) {
-            calcRoute();
-          } else {
-            setTimeout(tryCalc, 500);
+  history.replaceState(null, '', window.location.pathname);
+  const lat = parseFloat(destLat);
+  const lng = parseFloat(destLng);
+  if (isNaN(lat) || isNaN(lng)) return false;
+
+  const label = destLabel ? decodeURIComponent(destLabel) : `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  const endStop = stops[stops.length - 1];
+
+  // If the destination already has coordinates, insert as a via point before it
+  if (endStop.lat !== null) {
+    // Add a new via stop before the current destination
+    const via = makeStop('via');
+    via.lat = lat;
+    via.lng = lng;
+    via.label = label;
+    stops.splice(stops.length - 1, 0, via);
+
+    // Reverse geocode for a nicer name if needed
+    if (!destLabel) {
+      fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18`)
+        .then(r => r.json()).then(data => {
+          const addr = data.address || {};
+          const parts = [addr.road, addr.village || addr.town || addr.city || addr.hamlet].filter(Boolean);
+          if (parts.length) {
+            via.label = parts.join(', ');
+            render(); checkReady();
           }
-        };
-        setTimeout(tryCalc, 1000);
-      }
-      return;
+        }).catch(() => {});
     }
+
+    render(); checkReady();
+    map.flyTo({ center: [lng, lat], zoom: 13, duration: 1000 });
+
+    // Show a brief toast so the user knows it was added as a waypoint
+    showToast(`Waypoint added: ${label.split(',')[0]}`);
+  } else {
+    // First destination — set as end point
+    endStop.lat = lat; endStop.lng = lng; endStop.label = label;
+    autoSetStartToGps();
+
+    // Reverse geocode for a nicer name if needed
+    if (!destLabel) {
+      fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18`)
+        .then(r => r.json()).then(data => {
+          const addr = data.address || {};
+          const parts = [addr.road, addr.village || addr.town || addr.city || addr.hamlet].filter(Boolean);
+          if (parts.length) {
+            endStop.label = parts.join(', ');
+            render(); checkReady();
+          }
+        }).catch(() => {});
+    }
+
+    render(); checkReady();
+    map.flyTo({ center: [lng, lat], zoom: 14, duration: 1000 });
   }
 
+  // Show the panel
+  const panel = document.getElementById('topPanel');
+  panel.classList.remove('hidden');
+  panel.classList.remove('collapsed');
+
+  // Auto-calculate route if requested (waits for GPS fix)
+  if (autoRoute) {
+    const tryCalc = () => {
+      if (stops[0].lat !== null && stops[stops.length - 1].lat !== null) {
+        calcRoute();
+      } else {
+        setTimeout(tryCalc, 500);
+      }
+    };
+    setTimeout(tryCalc, 1000);
+  }
+  return true;
+}
+
+// Listen for page load, returning to the page (pageshow/visibilitychange),
+// and focus — covers all the ways PinPilot might send coords
+window.addEventListener('pageshow', () => handleIncomingDestination());
+window.addEventListener('focus', () => {
+  // Small delay to let the URL update
+  setTimeout(() => handleIncomingDestination(), 100);
+});
+
+// Also handle legacy ?shared=, ?dest=, ?q= params on load
+window.addEventListener('load', () => {
+  // Try new dest_lat/dest_lng params first
+  if (handleIncomingDestination()) return;
+
+  const params = new URLSearchParams(window.location.search);
   const shared = params.get('shared') || params.get('dest') || params.get('q');
   if (!shared) return;
 
-  // Clean the URL so it doesn't persist
   history.replaceState(null, '', window.location.pathname);
 
-  // Try to parse as coordinates (lat,lng or Google Maps URL)
   let lat, lng, label;
-
-  // Match coordinates: "52.63,0.95" or "52.63, 0.95"
   const coordMatch = shared.match(/([-\d.]+)\s*,\s*([-\d.]+)/);
-
-  // Match Google Maps URL with @lat,lng or ?q=lat,lng
   const gmapMatch = shared.match(/@([-\d.]+),([-\d.]+)/) ||
                     shared.match(/[?&]q=([-\d.]+),([-\d.]+)/) ||
                     shared.match(/place\/([-\d.]+),([-\d.]+)/);
@@ -3730,48 +3782,24 @@ window.addEventListener('load', () => {
   } else if (coordMatch) {
     const a = parseFloat(coordMatch[1]);
     const b = parseFloat(coordMatch[2]);
-    // Determine which is lat/lng (UK coords: lat ~50-58, lng ~-6 to 2)
     if (a > 40 && a < 70) { lat = a; lng = b; }
     else { lat = b; lng = a; }
     label = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   }
 
   if (lat && lng && !isNaN(lat) && !isNaN(lng)) {
-    // Set as destination with coordinates
     const dest = stops[stops.length - 1];
-    dest.lat = lat;
-    dest.lng = lng;
-    dest.label = label;
-
-    // Drop a marker at the destination
-    const markerEl = document.createElement('div');
-    markerEl.innerHTML = `<svg width="30" height="40" viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg">
-      <path d="M15 0C6.72 0 0 6.72 0 15c0 11.25 15 25 15 25s15-13.75 15-25C30 6.72 23.28 0 15 0z" fill="#ff5c5c" stroke="#fff" stroke-width="2"/>
-      <text x="15" y="19" text-anchor="middle" fill="#fff" font-size="14" font-weight="bold" font-family="sans-serif">B</text></svg>`;
-    new maplibregl.Marker({ element: markerEl, anchor: 'bottom' })
-      .setLngLat([lng, lat]).addTo(map);
-
-    // Auto-set start to current location
+    dest.lat = lat; dest.lng = lng; dest.label = label;
     autoSetStartToGps();
-
-    render();
-    checkReady();
+    render(); checkReady();
     map.flyTo({ center: [lng, lat], zoom: 14, duration: 1000 });
   } else {
-    // Treat as an address search — put it in the destination input
     const dest = stops[stops.length - 1];
     dest.label = shared.trim();
-
-    // Auto-set start to current location
     autoSetStartToGps();
-
     render();
-    // Trigger a geocode search
     const inp = document.querySelector(`[data-id="${dest.id}"]`);
-    if (inp) {
-      inp.value = shared.trim();
-      onInput(inp);
-    }
+    if (inp) { inp.value = shared.trim(); onInput(inp); }
   }
 });
 
