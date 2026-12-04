@@ -109,6 +109,11 @@
     font-weight: 700; cursor: pointer;
   }
   .go-btn:disabled { opacity: 0.4; cursor: default; }
+  .clear-all-btn {
+    padding: 6px 10px; background: rgba(255,60,60,0.15); border: 1px solid #d44;
+    border-radius: 16px; color: #e44; font-size: 12px;
+    cursor: pointer; white-space: nowrap; font-weight: 600;
+  }
   .spinner { display: none; width: 18px; height: 18px; border: 2px solid var(--input-border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.6s linear infinite; }
   .spinner.on { display: inline-block; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -588,6 +593,7 @@
   <div id="stopsBox"></div>
   <div class="controls-row">
     <button class="add-btn" onclick="addVia()">+ Stop</button>
+    <button class="clear-all-btn" id="clearAllBtn" onclick="clearAllStops()" style="display:none">✕ Clear</button>
     <div class="chip" data-ex="toll" onclick="this.classList.toggle('active')">No tolls</div>
     <div class="chip" data-ex="motorway" onclick="this.classList.toggle('active')">No motorways</div>
     <div class="chip" data-ex="ferry" onclick="this.classList.toggle('active')">No ferries</div>
@@ -2695,6 +2701,15 @@ function init() { stops = [makeStop('start'), makeStop('end')]; render(); }
 
 function addVia() { stops.splice(stops.length - 1, 0, makeStop('via')); render(); }
 
+function clearAllStops() {
+  clearRoute();
+  stops = [makeStop('start'), makeStop('end')];
+  clearStopsStorage();
+  lastHandledParams = '';
+  render();
+  checkReady();
+}
+
 function removeStop(id) {
   if (stops.length <= 2) return;
   stops = stops.filter(s => s.id !== id);
@@ -2809,6 +2824,10 @@ document.addEventListener('click', e => {
 
 function checkReady() {
   document.getElementById('goBtn').disabled = !(stops.length >= 2 && stops.every(s => s.lat !== null));
+  // Show clear button if any non-start stop has coords or there are via stops
+  const hasContent = stops.length > 2 || stops.some((s, i) => i > 0 && s.lat !== null);
+  const clearBtn = document.getElementById('clearAllBtn');
+  if (clearBtn) clearBtn.style.display = hasContent ? '' : 'none';
 }
 
 // ── Routing ──
@@ -3678,15 +3697,20 @@ function loadStopsFromStorage() {
     // Check the destination actually has coordinates
     const dest = data[data.length - 1];
     if (dest.lat === null || dest.lat === undefined) return false;
-    // Restore stops
+    // Restore stops — but skip the start (always use fresh GPS)
     stops.length = 0;
-    data.forEach((s, i) => {
-      const stop = makeStop(s.type || (i === 0 ? 'start' : i === data.length - 1 ? 'end' : 'via'));
+    // Create fresh GPS start
+    const startStop = makeStop('start');
+    stops.push(startStop);
+    // Restore via stops and destination (skip index 0 = old start)
+    for (let i = 1; i < data.length; i++) {
+      const s = data[i];
+      const stop = makeStop(s.type || (i === data.length - 1 ? 'end' : 'via'));
       stop.lat = s.lat;
       stop.lng = s.lng;
       stop.label = s.label || '';
       stops.push(stop);
-    });
+    }
     return true;
   } catch(e) { return false; }
 }
