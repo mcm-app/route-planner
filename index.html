@@ -1756,9 +1756,24 @@ function onGps(pos) {
 
     if (distFromRoute > OFF_ROUTE_DIST) {
       offRouteCount++;
-      // Reroute after 2 consecutive off-route fixes (was 3 — too slow at 1Hz GPS)
-      // Also reroute immediately if very far off (>100m)
-      if (!isRerouting && (offRouteCount >= 2 || distFromRoute > 100)) autoReroute();
+      // Fast rerouting: reroute on FIRST off-route fix if >40m or bearing differs >60°
+      // This cuts response from ~2s to ~1s for missed turns
+      let bearingDiverged = false;
+      if (currentSpeed > 2 && routeCoords && snappedIdx < routeCoords.length - 2) {
+        const routeBearing = calcBearing(
+          routeCoords[snappedIdx][1], routeCoords[snappedIdx][0],
+          routeCoords[Math.min(snappedIdx + 3, routeCoords.length - 1)][1],
+          routeCoords[Math.min(snappedIdx + 3, routeCoords.length - 1)][0]
+        );
+        let bDiff = Math.abs(currentBearing - routeBearing);
+        if (bDiff > 180) bDiff = 360 - bDiff;
+        bearingDiverged = bDiff > 60;
+      }
+      const shouldReroute = distFromRoute > 100 ||
+        (distFromRoute > 40 && offRouteCount >= 1) ||
+        (offRouteCount >= 2) ||
+        (bearingDiverged && distFromRoute > 25);
+      if (!isRerouting && shouldReroute) autoReroute();
     } else {
       offRouteCount = 0;
     }
@@ -1937,8 +1952,14 @@ function moveMapNav(lat, lng) {
       const d = fmtTurnDist(nextProper.dist);
       document.getElementById('turnDist').textContent = d.val;
       document.getElementById('turnDistUnit').textContent = d.unit;
+      // For roundabouts, try to detect arm count from vector tiles
+      let detectedArms = 0;
+      const sType = (s.maneuver.type || '').toLowerCase();
+      if ((sType === 'roundabout' || sType === 'rotary') && s.maneuver.location) {
+        detectedArms = countRoundaboutArms(s.maneuver.location[0], s.maneuver.location[1]);
+      }
       document.getElementById('turnIcon').innerHTML = turnIconSvg(
-        s.maneuver.type, s.maneuver.modifier, s.roundaboutExitNumber
+        s.maneuver.type, s.maneuver.modifier, s.roundaboutExitNumber, detectedArms
       );
       document.getElementById('turnInstr').textContent = buildInstruction(s);
 
@@ -1957,8 +1978,13 @@ function moveMapNav(lat, lng) {
           next.step.maneuver.location[1], next.step.maneuver.location[0]
         );
         if (distBetween < 300 && next.step.maneuver.type !== 'arrive') {
+          let thenArms = 0;
+          const nType = (next.step.maneuver.type || '').toLowerCase();
+          if ((nType === 'roundabout' || nType === 'rotary') && next.step.maneuver.location) {
+            thenArms = countRoundaboutArms(next.step.maneuver.location[0], next.step.maneuver.location[1]);
+          }
           document.getElementById('turnThenIcon').innerHTML = turnIconSvg(
-            next.step.maneuver.type, next.step.maneuver.modifier, next.step.roundaboutExitNumber
+            next.step.maneuver.type, next.step.maneuver.modifier, next.step.roundaboutExitNumber, thenArms
           );
           const td = fmtTurnDist(distBetween);
           document.getElementById('turnThenDist').textContent = td.val + ' ' + td.unit;
@@ -2005,17 +2031,16 @@ function moveMapNav(lat, lng) {
     const elapsed = now - lastEaseTime;
     lastEaseTime = now;
 
-    // Speed-adaptive animation duration:
-    // Moving: smooth ~1s animation between GPS fixes
-    // Slowing: shorter animation so map doesn't overshoot past where you stopped
-    // Stopped: snap quickly to position (no sliding past junctions)
+    // Animation duration matched to GPS update interval for stutter-free motion.
+    // At driving speed, use ~1000ms linear to smoothly bridge 1Hz GPS fixes.
+    // When stopped or slow, snap quickly to avoid overshoot.
     let duration;
-    if (smoothedSpeed < 1) {
-      duration = 200; // Nearly stopped — snap quickly
-    } else if (smoothedSpeed < 5) {
-      duration = Math.max(300, Math.min(800, elapsed * 0.8)); // Slow — shorter animation
+    if (smoothedSpeed < 0.5) {
+      duration = 150; // Stopped — snap to position
+    } else if (smoothedSpeed < 3) {
+      duration = 500; // Walking/slow — half-second transition
     } else {
-      duration = Math.max(400, Math.min(1200, elapsed * 1.1)); // Normal driving
+      duration = 1000; // Driving — exactly fills the 1Hz GPS gap
     }
 
     map.easeTo({
@@ -2024,7 +2049,7 @@ function moveMapNav(lat, lng) {
       pitch: 60,
       zoom: currentNavZoom,
       duration: duration,
-      easing: t => t * (2 - t), // ease-out for smooth deceleration
+      easing: t => t, // Linear — constant speed between GPS fixes, no stuttery accel/decel
       essential: true,
       padding: { top: Math.round(window.innerHeight * 0.4), bottom: 0, left: 0, right: 0 }
     });
@@ -2651,6 +2676,7 @@ function clearRoute() {
     if (map.getSource(id)) map.removeSource(id);
   });
   turnHighlightActive = false;
+  roundaboutArmCache.clear();
 
   // Remove markers
   routeMarkers.forEach(m => m.remove());
@@ -3293,13 +3319,13 @@ function fmtDist(m) {
 }
 
 // ── Turn icon SVGs — TomTom style ──
-function turnIconSvg(maneuverType, modifier, exitNum) {
+function turnIconSvg(maneuverType, modifier, exitNum, armCount) {
   const mod = (modifier || '').toLowerCase();
   const type = (maneuverType || '').toLowerCase();
 
   // Roundabout — draw a circle with exit arrow
   if (type === 'roundabout' || type === 'rotary') {
-    return roundaboutSvg(exitNum || 0);
+    return roundaboutSvg(exitNum || 0, armCount || 0);
   }
 
   // Turn arrows
@@ -3356,117 +3382,166 @@ function arrowSvg(pathD) {
   </svg>`;
 }
 
-function roundaboutSvg(exitNum) {
-  // Individual roundabout graphics matching real junction icons
-  // Circle center with thick road arm stubs, entry at bottom, exit arrow highlighted
-  // UK roundabouts = clockwise. TomTom exit numbering: 1=first exit (left), 2=straight, 3=right, etc.
+// ── Roundabout arm detection from vector tiles ──
+const roundaboutArmCache = new Map();
 
-  const cx = 24, cy = 22, r = 8;
-  const armLen = 14, armW = 5.5;
-  const arrowLen = 7;
+function countRoundaboutArms(lng, lat) {
+  // Query the map's vector tiles to count how many road arms connect to this roundabout.
+  // Returns 0 if detection fails (roundabout off-screen, tiles not loaded, etc.)
+  const key = `${lng.toFixed(5)},${lat.toFixed(5)}`;
+  if (roundaboutArmCache.has(key)) return roundaboutArmCache.get(key);
 
-  // Define roundabout configurations by exit number
-  // Each config: arms array (angles in degrees, 270=bottom/entry), exitAngle
-  // 270° = bottom (entry), 0°/360° = right, 90° = top, 180° = left
-  // UK clockwise: exit 1 = first left, exit 2 = ahead, exit 3 = right
-  const configs = {
-    // 3-arm T-junction roundabout
-    1: { arms: [90, 180, 270], exit: 180 },      // Exit 1: turn left
-    2: { arms: [90, 180, 270], exit: 90 },        // Exit 2: go straight (top)
-    // 4-arm crossroads roundabout
-    3: { arms: [0, 90, 180, 270], exit: 0 },      // Exit 3: turn right
-    4: { arms: [0, 90, 180, 270], exit: 90 },     // Exit 4 (rare): back/straight
-    // Fallback for higher exits
-    5: { arms: [45, 90, 135, 180, 270], exit: 45 },
-    6: { arms: [0, 60, 120, 180, 240, 270], exit: 0 }
-  };
+  try {
+    const point = map.project([lng, lat]);
+    const canvas = map.getCanvas();
+    // If point is way off screen, tiles aren't rendered — can't query
+    if (point.x < -300 || point.y < -300 ||
+        point.x > canvas.width + 300 || point.y > canvas.height + 300) return 0;
 
-  // Most common roundabout configs — refine based on actual arm count
-  // TomTom exit numbers for 4-arm roundabout (most common UK):
-  //   Exit 1 = left (180°), Exit 2 = straight (90°), Exit 3 = right (0°)
-  // For 3-arm:
-  //   Exit 1 = left (180°), Exit 2 = straight (90°)
-  // We'll use a 4-arm by default and 3-arm for exits 1-2 when it looks cleaner
+    const size = 55; // px around center to search
+    const bbox = [[point.x - size, point.y - size], [point.x + size, point.y + size]];
 
-  let armAngles, exitAngle;
+    // Query ALL rendered features in the bbox, then filter to lines
+    const allFeatures = map.queryRenderedFeatures(bbox);
+    const lineFeatures = allFeatures.filter(f =>
+      f.geometry && f.geometry.type === 'LineString' && f.layer && f.layer.type === 'line'
+    );
 
-  if (exitNum <= 0 || exitNum > 6) {
-    // Unknown — show generic 4-arm, exit straight
-    armAngles = [0, 90, 180, 270];
-    exitAngle = 90;
-  } else if (exitNum === 1) {
-    // First exit left — 4 arm crossroads
-    armAngles = [0, 90, 180, 270];
-    exitAngle = 180;
-  } else if (exitNum === 2) {
-    // Straight ahead — 4 arm crossroads
-    armAngles = [0, 90, 180, 270];
-    exitAngle = 90;
-  } else if (exitNum === 3) {
-    // Turn right — 4 arm crossroads
-    armAngles = [0, 90, 180, 270];
-    exitAngle = 0;
-  } else if (exitNum === 4) {
-    // 5-arm roundabout, exit at ~315° (between right and back)
-    armAngles = [0, 72, 144, 216, 270];
-    exitAngle = 0;
-  } else if (exitNum === 5) {
-    armAngles = [0, 60, 120, 180, 240, 270];
-    exitAngle = 0;
-  } else {
-    armAngles = [0, 60, 120, 180, 240, 270];
-    exitAngle = 60;
+    // Deduplicate — same road appears in multiple style layers (fill, outline, casing)
+    const seen = new Set();
+    const uniqueLines = [];
+    for (const f of lineFeatures) {
+      const coords = f.geometry.coordinates;
+      if (coords.length < 2) continue;
+      // Hash by first+last coord to dedup same geometry across layers
+      const geoKey = `${coords[0][0].toFixed(6)},${coords[0][1].toFixed(6)}|${coords[coords.length-1][0].toFixed(6)},${coords[coords.length-1][1].toFixed(6)}`;
+      if (!seen.has(geoKey)) {
+        seen.add(geoKey);
+        uniqueLines.push(coords);
+      }
+    }
+
+    if (uniqueLines.length < 2) return 0;
+
+    // For each line, find its bearing FROM the roundabout centre
+    const bearings = [];
+
+    for (const coords of uniqueLines) {
+      // Find closest point on this line to the roundabout centre
+      let minDist = Infinity, nearIdx = -1;
+      for (let i = 0; i < coords.length; i++) {
+        const d = haversine(lat, lng, coords[i][1], coords[i][0]);
+        if (d < minDist) { minDist = d; nearIdx = i; }
+      }
+
+      // Only lines within ~40m of centre (approach/exit roads)
+      if (minDist > 40 || nearIdx < 0) continue;
+
+      // Get the endpoint farthest from centre — that's the arm direction
+      const d0 = haversine(lat, lng, coords[0][1], coords[0][0]);
+      const dN = haversine(lat, lng, coords[coords.length - 1][1], coords[coords.length - 1][0]);
+      const farEnd = d0 > dN ? coords[0] : coords[coords.length - 1];
+      const farDist = Math.max(d0, dN);
+
+      // Skip very short lines (roundabout circle segments, not arms)
+      if (farDist < 15) continue;
+
+      const b = calcBearing(lat, lng, farEnd[1], farEnd[0]);
+      bearings.push((b + 360) % 360);
+    }
+
+    if (bearings.length < 2) return 0;
+
+    // Cluster bearings within 25° — same arm can have dual carriageway or slip roads
+    bearings.sort((a, b) => a - b);
+    const clusters = [bearings[0]];
+    for (let i = 1; i < bearings.length; i++) {
+      let isNew = true;
+      for (const c of clusters) {
+        let gap = Math.abs(bearings[i] - c);
+        if (gap > 180) gap = 360 - gap;
+        if (gap < 25) { isNew = false; break; }
+      }
+      if (isNew) clusters.push(bearings[i]);
+    }
+    // Check wrap-around: first and last cluster
+    if (clusters.length > 1) {
+      let gap = Math.abs(clusters[0] - clusters[clusters.length - 1]);
+      if (gap > 180) gap = 360 - gap;
+      if (gap < 25) clusters.pop();
+    }
+
+    const count = Math.max(clusters.length, 3);
+    if (count >= 3 && count <= 8) {
+      roundaboutArmCache.set(key, count);
+      return count;
+    }
+    return 0;
+  } catch (e) {
+    return 0; // Fall back to exit-number estimate
   }
+}
 
-  // Build SVG
+function roundaboutSvg(exitNum, armCount) {
+  // Roundabout icons — white on blue, matching the turn arrow style.
+  // Arms evenly spaced around circle. Entry always at bottom (6 o'clock).
+  // UK clockwise = counter-clockwise in SVG coords.
+  // armCount from vector tile detection; falls back to exit-number estimate.
+
+  const totalArms = (armCount >= 3) ? armCount :
+    (exitNum <= 1 ? 3 : exitNum <= 3 ? 4 : Math.min(exitNum + 1, 6));
+  const safeExit = Math.min(exitNum, totalArms - 1) || 1;
+
+  const cx = 24, cy = 24, r = 9, armW = 5;
+  const armLenMain = 13, armLenOther = 11;
+
+  // Evenly space arms counter-clockwise from entry (90° = SVG bottom = 6 o'clock)
+  const spacing = 360 / totalArms;
+  const armAngles = [];
+  for (let i = 0; i < totalArms; i++) {
+    armAngles.push((90 - i * spacing + 360) % 360);
+  }
+  // armAngles[0] = entry, armAngles[safeExit] = exit
+  const entryAngle = armAngles[0];
+  const exitAngle = armAngles[safeExit];
+
   let svg = '';
 
-  // Draw circle
-  svg += `<circle cx="${cx}" cy="${cy}" r="${r}" stroke="#fff" stroke-width="2.5" fill="none" opacity="0.5"/>`;
+  // Circle ring
+  svg += `<circle cx="${cx}" cy="${cy}" r="${r}" stroke="#fff" stroke-width="2.5" fill="none" opacity="0.45"/>`;
 
-  // Draw the route arc from entry (270°) to exit, clockwise
-  const entryDeg = 270;
-  let sweep = entryDeg - exitAngle; // clockwise in SVG coords (decreasing angle)
+  // Route arc from entry to exit (counter-clockwise in SVG)
+  let sweep = entryAngle - exitAngle;
   if (sweep <= 0) sweep += 360;
-  // Convert to SVG arc (SVG arcs go clockwise when sweep flag=1)
-  const entryRad = entryDeg * Math.PI / 180;
-  const exitRad = exitAngle * Math.PI / 180;
-  const arcX1 = cx + r * Math.cos(entryRad);
-  const arcY1 = cy - r * Math.sin(entryRad);
-  const arcX2 = cx + r * Math.cos(exitRad);
-  const arcY2 = cy - r * Math.sin(exitRad);
-  const largeArc = sweep > 180 ? 1 : 0;
-  // SVG sweep-flag: 0=counter-clockwise which is clockwise in screen coords (y-down)
-  svg += `<path d="M${arcX1.toFixed(1)},${arcY1.toFixed(1)} A${r},${r} 0 ${largeArc} 0 ${arcX2.toFixed(1)},${arcY2.toFixed(1)}" stroke="#4a9eff" stroke-width="3" fill="none" stroke-linecap="round"/>`;
+  if (sweep >= 360) sweep = 359;
+  const sRad = entryAngle * Math.PI / 180;
+  const eRad = exitAngle * Math.PI / 180;
+  const ax1 = cx + r * Math.cos(sRad), ay1 = cy + r * Math.sin(sRad);
+  const ax2 = cx + r * Math.cos(eRad), ay2 = cy + r * Math.sin(eRad);
+  svg += `<path d="M${ax1.toFixed(1)},${ay1.toFixed(1)} A${r},${r} 0 ${sweep > 180 ? 1 : 0} 0 ${ax2.toFixed(1)},${ay2.toFixed(1)}" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/>`;
 
-  // Draw arm stubs
-  for (const angle of armAngles) {
+  // Arm stubs
+  for (let i = 0; i < totalArms; i++) {
+    const angle = armAngles[i];
     const rad = angle * Math.PI / 180;
-    const x1 = cx + r * Math.cos(rad);
-    const y1 = cy - r * Math.sin(rad);
-    const x2 = cx + (r + armLen) * Math.cos(rad);
-    const y2 = cy - (r + armLen) * Math.sin(rad);
-    const isExit = (angle === exitAngle);
-    const isEntry = (angle === 270);
-    const color = isExit ? '#4a9eff' : '#fff';
-    const opacity = (isExit || isEntry) ? '1' : '0.4';
-    svg += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${color}" stroke-width="${armW}" stroke-linecap="butt" opacity="${opacity}"/>`;
+    const isExit = (i === safeExit);
+    const isEntry = (i === 0);
+    const len = (isExit || isEntry) ? armLenMain : armLenOther;
+    const x1 = cx + r * Math.cos(rad), y1 = cy + r * Math.sin(rad);
+    const x2 = cx + (r + len) * Math.cos(rad), y2 = cy + (r + len) * Math.sin(rad);
+    svg += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#fff" stroke-width="${armW}" stroke-linecap="butt" opacity="${(isExit || isEntry) ? '1' : '0.4'}"/>`;
   }
 
-  // Arrowhead on exit arm tip
-  const eRad = exitAngle * Math.PI / 180;
-  const tipX = cx + (r + armLen) * Math.cos(eRad);
-  const tipY = cy - (r + armLen) * Math.sin(eRad);
-  // Arrow points outward along the arm direction
-  const a1x = tipX - arrowLen * Math.cos(eRad - 0.45);
-  const a1y = tipY + arrowLen * Math.sin(eRad - 0.45);
-  const a2x = tipX - arrowLen * Math.cos(eRad + 0.45);
-  const a2y = tipY + arrowLen * Math.sin(eRad + 0.45);
-  svg += `<polygon points="${tipX.toFixed(1)},${tipY.toFixed(1)} ${a1x.toFixed(1)},${a1y.toFixed(1)} ${a2x.toFixed(1)},${a2y.toFixed(1)}" fill="#4a9eff"/>`;
+  // Arrowhead on exit arm
+  const exitRad = exitAngle * Math.PI / 180;
+  const tipX = cx + (r + armLenMain + 1) * Math.cos(exitRad);
+  const tipY = cy + (r + armLenMain + 1) * Math.sin(exitRad);
+  const hl = 7;
+  svg += `<polygon points="${tipX.toFixed(1)},${tipY.toFixed(1)} ${(tipX - hl * Math.cos(exitRad - 0.5)).toFixed(1)},${(tipY - hl * Math.sin(exitRad - 0.5)).toFixed(1)} ${(tipX - hl * Math.cos(exitRad + 0.5)).toFixed(1)},${(tipY - hl * Math.sin(exitRad + 0.5)).toFixed(1)}" fill="#fff"/>`;
 
-  // Exit number in center
+  // Exit number in centre
   if (exitNum > 0) {
-    svg += `<text x="${cx}" y="${cy + 4}" text-anchor="middle" fill="#fff" font-size="11" font-weight="900" font-family="sans-serif">${exitNum}</text>`;
+    svg += `<text x="${cx}" y="${cy + 4.5}" text-anchor="middle" fill="#fff" font-size="12" font-weight="900" font-family="sans-serif">${exitNum}</text>`;
   }
 
   return `<svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">${svg}</svg>`;
