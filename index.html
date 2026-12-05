@@ -395,21 +395,21 @@
     box-shadow: 0 2px 16px rgba(0,0,0,0.5);
     border: none; overflow: hidden;
   }
-  /* Main turn card — 40% larger */
+  /* Main turn card — permanent, slightly smaller */
   .turn-main {
-    width: 336px; border-radius: 6px; overflow: hidden;
+    width: 290px; border-radius: 6px; overflow: hidden;
   }
   .turn-icon-bar {
-    background: #1b3a6b; padding: 18px 20px;
-    display: flex; align-items: center; gap: 18px;
+    background: #1b3a6b; padding: 14px 16px;
+    display: flex; align-items: center; gap: 14px;
   }
-  .turn-icon-bar svg { width: 68px; height: 68px; flex-shrink: 0; }
+  .turn-icon-bar svg { width: 58px; height: 58px; flex-shrink: 0; }
   .turn-dist {
-    font-size: 46px; font-weight: 900; color: #fff; line-height: 1;
+    font-size: 38px; font-weight: 900; color: #fff; line-height: 1;
   }
-  .turn-dist-unit { font-size: 20px; font-weight: 600; color: rgba(255,255,255,0.75); margin-left: 3px; }
+  .turn-dist-unit { font-size: 18px; font-weight: 600; color: rgba(255,255,255,0.75); margin-left: 3px; }
   .turn-instr {
-    padding: 12px 18px; font-size: 20px; color: #fff; font-weight: 700;
+    padding: 10px 16px; font-size: 17px; color: #fff; font-weight: 700;
     line-height: 1.35; white-space: normal; background: #1b3a6b;
   }
   .turn-lanes {
@@ -561,11 +561,11 @@
     .add-btn { padding: 4px 8px; font-size: 11px; }
     .go-btn { padding: 5px 14px; font-size: 12px; }
     #turnBubble { bottom: 8px; max-width: 200px; padding: 6px 10px; }
-    .turn-main { width: 280px; }
-    .turn-icon-bar { padding: 14px 16px; }
-    .turn-icon-bar svg { width: 52px; height: 52px; }
-    .turn-dist { font-size: 34px; }
-    .turn-instr { padding: 8px 14px; font-size: 17px; }
+    .turn-main { width: 250px; }
+    .turn-icon-bar { padding: 12px 14px; }
+    .turn-icon-bar svg { width: 48px; height: 48px; }
+    .turn-dist { font-size: 30px; }
+    .turn-instr { padding: 8px 12px; font-size: 15px; }
     .turn-then { width: 56px; }
     .turn-then-icon svg { width: 28px; height: 28px; }
     #laneGuidance { bottom: 16px; }
@@ -1926,16 +1926,15 @@ function moveMapNav(lat, lng) {
       hideTurnHighlight();
     }
 
-    // Speed-dependent turn popup distance: show ~20s before turn, min 300m, max 2000m
-    // Hysteresis: once shown, keep showing until 30% further away (prevents flashing)
-    const showDist = Math.max(300, Math.min(2000, currentSpeed * 20));
-    const hideDist = showDist * 1.3;
-    const turnPopupVisible = document.getElementById('turnPopup').classList.contains('visible');
-    const thresholdDist = turnPopupVisible ? hideDist : showDist;
-    if (upcoming && upcoming.dist < thresholdDist) {
-      // Show the main turn popup
-      const s = upcoming.step;
-      const d = fmtTurnDist(upcoming.dist);
+    // Turn popup is ALWAYS visible during nav — shows next proper turn
+    // Filter to proper turns only (real direction changes, roundabouts, forks, ramps)
+    const PROPER_TURNS = new Set(['turn', 'end of road', 'roundabout', 'rotary', 'fork', 'on ramp', 'off ramp']);
+    const properUpcoming = upcomingSteps.filter(u => PROPER_TURNS.has(u.step.maneuver.type));
+    const nextProper = properUpcoming.length > 0 ? properUpcoming[0] : null;
+
+    if (nextProper) {
+      const s = nextProper.step;
+      const d = fmtTurnDist(nextProper.dist);
       document.getElementById('turnDist').textContent = d.val;
       document.getElementById('turnDistUnit').textContent = d.unit;
       document.getElementById('turnIcon').innerHTML = turnIconSvg(
@@ -1943,16 +1942,16 @@ function moveMapNav(lat, lng) {
       );
       document.getElementById('turnInstr').textContent = buildInstruction(s);
 
-      // Colour the icon bar: blue normally, green when < 100m
+      // Colour the icon bar: green when < 100m, blue otherwise
       const bar = document.getElementById('turnIconBar');
-      bar.style.background = upcoming.dist < 100 ? 'var(--green)' : 'var(--accent)';
+      bar.style.background = nextProper.dist < 100 ? 'var(--green)' : '#1b3a6b';
 
       document.getElementById('turnPopup').classList.add('visible');
 
-      // Check for a "then" turn — the next turn within 300m of the first turn
+      // Check for a "then" turn — next proper turn within 300m of the first
       const thenEl = document.getElementById('turnThen');
-      if (upcomingSteps.length > 1) {
-        const next = upcomingSteps[1];
+      if (properUpcoming.length > 1) {
+        const next = properUpcoming[1];
         const distBetween = haversine(
           s.maneuver.location[1], s.maneuver.location[0],
           next.step.maneuver.location[1], next.step.maneuver.location[0]
@@ -1971,7 +1970,21 @@ function moveMapNav(lat, lng) {
         thenEl.style.display = 'none';
       }
     } else {
-      document.getElementById('turnPopup').classList.remove('visible');
+      // No proper turns left — show "arrive" or hide
+      const arriveStep = upcomingSteps.find(u => u.step.maneuver.type === 'arrive');
+      if (arriveStep) {
+        const d = fmtTurnDist(arriveStep.dist);
+        document.getElementById('turnDist').textContent = d.val;
+        document.getElementById('turnDistUnit').textContent = d.unit;
+        document.getElementById('turnIcon').innerHTML = turnIconSvg('arrive', '', 0);
+        document.getElementById('turnInstr').textContent = 'Arrive at destination';
+        document.getElementById('turnIconBar').style.background = arriveStep.dist < 100 ? 'var(--green)' : '#1b3a6b';
+        document.getElementById('turnPopup').classList.add('visible');
+        const thenEl = document.getElementById('turnThen');
+        if (thenEl) thenEl.style.display = 'none';
+      } else {
+        document.getElementById('turnPopup').classList.remove('visible');
+      }
     }
   }
 
@@ -3344,81 +3357,119 @@ function arrowSvg(pathD) {
 }
 
 function roundaboutSvg(exitNum) {
-  // Clear roundabout icon: circle with road arm stubs, blue highlighted exit
-  const cx = 24, cy = 22, r = 10;
-  const armLen = 12; // road stub length from circle
-  const armW = 4;    // road stub width
+  // Individual roundabout graphics matching real junction icons
+  // Circle center with thick road arm stubs, entry at bottom, exit arrow highlighted
+  // UK roundabouts = clockwise. TomTom exit numbering: 1=first exit (left), 2=straight, 3=right, etc.
 
-  // Road arms at compass positions (degrees: 0=right/3 o'clock, clockwise)
-  // Entry is always at bottom (180°=6 o'clock)
-  const armAngles = [0, 60, 120, 180, 240, 300]; // 6 arms evenly spaced
+  const cx = 24, cy = 22, r = 8;
+  const armLen = 14, armW = 5.5;
+  const arrowLen = 7;
 
-  // Map exit number to arm angle (clockwise from entry at 180°)
-  // Exit 1 = first exit left of entry = 240° (8 o'clock)
-  // Exit 2 = straight ahead = 0° (3 o'clock) — but for UK/left-hand, first exit is left
-  // TomTom exit numbering: 1=first left, 2=straight, 3=right
-  const exitAngleMap = {
-    1: 300,  // ~10 o'clock (first exit, left-ish)
-    2: 0,    // 3 o'clock (straight through)
-    3: 60,   // ~2 o'clock
-    4: 120,  // ~4 o'clock
-    5: 240,  // ~8 o'clock
-    6: 300
+  // Define roundabout configurations by exit number
+  // Each config: arms array (angles in degrees, 270=bottom/entry), exitAngle
+  // 270° = bottom (entry), 0°/360° = right, 90° = top, 180° = left
+  // UK clockwise: exit 1 = first left, exit 2 = ahead, exit 3 = right
+  const configs = {
+    // 3-arm T-junction roundabout
+    1: { arms: [90, 180, 270], exit: 180 },      // Exit 1: turn left
+    2: { arms: [90, 180, 270], exit: 90 },        // Exit 2: go straight (top)
+    // 4-arm crossroads roundabout
+    3: { arms: [0, 90, 180, 270], exit: 0 },      // Exit 3: turn right
+    4: { arms: [0, 90, 180, 270], exit: 90 },     // Exit 4 (rare): back/straight
+    // Fallback for higher exits
+    5: { arms: [45, 90, 135, 180, 270], exit: 45 },
+    6: { arms: [0, 60, 120, 180, 240, 270], exit: 0 }
   };
-  const exitArmAngle = exitAngleMap[exitNum] || 0;
 
-  // Build arm stubs
-  let arms = '';
+  // Most common roundabout configs — refine based on actual arm count
+  // TomTom exit numbers for 4-arm roundabout (most common UK):
+  //   Exit 1 = left (180°), Exit 2 = straight (90°), Exit 3 = right (0°)
+  // For 3-arm:
+  //   Exit 1 = left (180°), Exit 2 = straight (90°)
+  // We'll use a 4-arm by default and 3-arm for exits 1-2 when it looks cleaner
+
+  let armAngles, exitAngle;
+
+  if (exitNum <= 0 || exitNum > 6) {
+    // Unknown — show generic 4-arm, exit straight
+    armAngles = [0, 90, 180, 270];
+    exitAngle = 90;
+  } else if (exitNum === 1) {
+    // First exit left — 4 arm crossroads
+    armAngles = [0, 90, 180, 270];
+    exitAngle = 180;
+  } else if (exitNum === 2) {
+    // Straight ahead — 4 arm crossroads
+    armAngles = [0, 90, 180, 270];
+    exitAngle = 90;
+  } else if (exitNum === 3) {
+    // Turn right — 4 arm crossroads
+    armAngles = [0, 90, 180, 270];
+    exitAngle = 0;
+  } else if (exitNum === 4) {
+    // 5-arm roundabout, exit at ~315° (between right and back)
+    armAngles = [0, 72, 144, 216, 270];
+    exitAngle = 0;
+  } else if (exitNum === 5) {
+    armAngles = [0, 60, 120, 180, 240, 270];
+    exitAngle = 0;
+  } else {
+    armAngles = [0, 60, 120, 180, 240, 270];
+    exitAngle = 60;
+  }
+
+  // Build SVG
+  let svg = '';
+
+  // Draw circle
+  svg += `<circle cx="${cx}" cy="${cy}" r="${r}" stroke="#fff" stroke-width="2.5" fill="none" opacity="0.5"/>`;
+
+  // Draw the route arc from entry (270°) to exit, clockwise
+  const entryDeg = 270;
+  let sweep = entryDeg - exitAngle; // clockwise in SVG coords (decreasing angle)
+  if (sweep <= 0) sweep += 360;
+  // Convert to SVG arc (SVG arcs go clockwise when sweep flag=1)
+  const entryRad = entryDeg * Math.PI / 180;
+  const exitRad = exitAngle * Math.PI / 180;
+  const arcX1 = cx + r * Math.cos(entryRad);
+  const arcY1 = cy - r * Math.sin(entryRad);
+  const arcX2 = cx + r * Math.cos(exitRad);
+  const arcY2 = cy - r * Math.sin(exitRad);
+  const largeArc = sweep > 180 ? 1 : 0;
+  // SVG sweep-flag: 0=counter-clockwise which is clockwise in screen coords (y-down)
+  svg += `<path d="M${arcX1.toFixed(1)},${arcY1.toFixed(1)} A${r},${r} 0 ${largeArc} 0 ${arcX2.toFixed(1)},${arcY2.toFixed(1)}" stroke="#4a9eff" stroke-width="3" fill="none" stroke-linecap="round"/>`;
+
+  // Draw arm stubs
   for (const angle of armAngles) {
     const rad = angle * Math.PI / 180;
     const x1 = cx + r * Math.cos(rad);
-    const y1 = cy + r * Math.sin(rad);
+    const y1 = cy - r * Math.sin(rad);
     const x2 = cx + (r + armLen) * Math.cos(rad);
-    const y2 = cy + (r + armLen) * Math.sin(rad);
-    const isExit = (angle === exitArmAngle);
-    const isEntry = (angle === 180);
+    const y2 = cy - (r + armLen) * Math.sin(rad);
+    const isExit = (angle === exitAngle);
+    const isEntry = (angle === 270);
     const color = isExit ? '#4a9eff' : '#fff';
-    const opacity = (isExit || isEntry) ? '1' : '0.35';
-    arms += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${color}" stroke-width="${armW}" stroke-linecap="round" opacity="${opacity}"/>`;
+    const opacity = (isExit || isEntry) ? '1' : '0.4';
+    svg += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${color}" stroke-width="${armW}" stroke-linecap="butt" opacity="${opacity}"/>`;
   }
 
-  // Blue arrow on exit arm
-  const exitRad = exitArmAngle * Math.PI / 180;
-  const ax = cx + (r + armLen) * Math.cos(exitRad);
-  const ay = cy + (r + armLen) * Math.sin(exitRad);
-  const hl = 6;
-  const ah1x = ax - hl * Math.cos(exitRad - 0.5);
-  const ah1y = ay - hl * Math.sin(exitRad - 0.5);
-  const ah2x = ax - hl * Math.cos(exitRad + 0.5);
-  const ah2y = ay - hl * Math.sin(exitRad + 0.5);
+  // Arrowhead on exit arm tip
+  const eRad = exitAngle * Math.PI / 180;
+  const tipX = cx + (r + armLen) * Math.cos(eRad);
+  const tipY = cy - (r + armLen) * Math.sin(eRad);
+  // Arrow points outward along the arm direction
+  const a1x = tipX - arrowLen * Math.cos(eRad - 0.45);
+  const a1y = tipY + arrowLen * Math.sin(eRad - 0.45);
+  const a2x = tipX - arrowLen * Math.cos(eRad + 0.45);
+  const a2y = tipY + arrowLen * Math.sin(eRad + 0.45);
+  svg += `<polygon points="${tipX.toFixed(1)},${tipY.toFixed(1)} ${a1x.toFixed(1)},${a1y.toFixed(1)} ${a2x.toFixed(1)},${a2y.toFixed(1)}" fill="#4a9eff"/>`;
 
-  // Entry arrow (from bottom, pointing in)
-  const entryTipY = cy + r;
-  const entryStartY = cy + r + armLen;
+  // Exit number in center
+  if (exitNum > 0) {
+    svg += `<text x="${cx}" y="${cy + 4}" text-anchor="middle" fill="#fff" font-size="11" font-weight="900" font-family="sans-serif">${exitNum}</text>`;
+  }
 
-  // Arc on circle showing travel path from entry to exit (clockwise for UK roundabouts)
-  // Draw a thicker blue arc from entry point to exit point
-  const entryAngleDeg = 180;
-  let arcSweep = exitArmAngle - entryAngleDeg;
-  if (arcSweep < 0) arcSweep += 360;
-  if (arcSweep === 0) arcSweep = 360;
-
-  const arcStartRad = entryAngleDeg * Math.PI / 180;
-  const arcEndRad = exitArmAngle * Math.PI / 180;
-  const arcX1 = cx + r * Math.cos(arcStartRad);
-  const arcY1 = cy + r * Math.sin(arcStartRad);
-  const arcX2 = cx + r * Math.cos(arcEndRad);
-  const arcY2 = cy + r * Math.sin(arcEndRad);
-  const largeArc = arcSweep > 180 ? 1 : 0;
-
-  return `<svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <circle cx="${cx}" cy="${cy}" r="${r}" stroke="rgba(255,255,255,0.35)" stroke-width="2.5" fill="none"/>
-    ${arms}
-    <path d="M${arcX1.toFixed(1)},${arcY1.toFixed(1)} A${r},${r} 0 ${largeArc} 0 ${arcX2.toFixed(1)},${arcY2.toFixed(1)}" stroke="#4a9eff" stroke-width="3" fill="none" stroke-linecap="round"/>
-    <polygon points="${ax.toFixed(1)},${ay.toFixed(1)} ${ah1x.toFixed(1)},${ah1y.toFixed(1)} ${ah2x.toFixed(1)},${ah2y.toFixed(1)}" fill="#4a9eff"/>
-    <line x1="${cx}" y1="${entryStartY}" x2="${cx}" y2="${entryTipY}" stroke="#fff" stroke-width="${armW}" stroke-linecap="round"/>
-    ${exitNum ? `<text x="${cx}" y="${cy + 4}" text-anchor="middle" fill="#fff" font-size="11" font-weight="900" font-family="sans-serif">${exitNum}</text>` : ''}
-  </svg>`;
+  return `<svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">${svg}</svg>`;
 }
 
 function fmtTurnDist(m) {
