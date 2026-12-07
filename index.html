@@ -3483,66 +3483,66 @@ function countRoundaboutArms(lng, lat) {
 }
 
 function roundaboutSvg(exitNum, armCount) {
-  // Roundabout icons — white on blue, matching the turn arrow style.
-  // Arms evenly spaced around circle. Entry always at bottom (6 o'clock).
-  // UK clockwise = counter-clockwise in SVG coords.
+  // Roundabout icons matching the reference style:
+  // - Thick donut ring in centre
+  // - Bold rectangular arm stubs radiating outward
+  // - Large triangular arrowhead on exit arm ONLY
+  // - Entry always at bottom (6 o'clock), no text
+  // - White on blue, same weight as turn arrows
   // armCount from vector tile detection; falls back to exit-number estimate.
 
-  const totalArms = (armCount >= 3) ? armCount :
-    (exitNum <= 1 ? 3 : exitNum <= 3 ? 4 : Math.min(exitNum + 1, 6));
+  // Ensure arm count is at least exitNum + 1 (entry arm + exit arms)
+  const minArms = Math.max(exitNum + 1, 3);
+  const totalArms = (armCount >= minArms) ? armCount :
+    Math.max(minArms, (exitNum <= 1 ? 3 : exitNum <= 3 ? 4 : Math.min(exitNum + 1, 6)));
   const safeExit = Math.min(exitNum, totalArms - 1) || 1;
 
-  const cx = 24, cy = 24, r = 9, armW = 5;
-  const armLenMain = 13, armLenOther = 11;
+  const cx = 24, cy = 24;
+  const ringR = 7;        // Donut ring radius
+  const ringW = 3.5;      // Ring thickness
+  const armW = 5.5;       // Arm stub width
+  const armLen = 10;       // Arm length from ring edge
+  const arrowW = 13;      // Arrowhead base width
+  const arrowL = 7;       // Arrowhead length beyond arm
 
-  // Evenly space arms counter-clockwise from entry (90° = SVG bottom = 6 o'clock)
+  // Evenly space arms CLOCKWISE from entry (UK driving direction)
+  // 90° in SVG = bottom = 6 o'clock = entry point
+  // Increasing angle = clockwise on screen (SVG Y-axis is inverted)
+  // So exit 1 is to the LEFT (first exit going clockwise), exit 2 straight on, etc.
   const spacing = 360 / totalArms;
   const armAngles = [];
   for (let i = 0; i < totalArms; i++) {
-    armAngles.push((90 - i * spacing + 360) % 360);
+    armAngles.push((90 + i * spacing) % 360);
   }
-  // armAngles[0] = entry, armAngles[safeExit] = exit
-  const entryAngle = armAngles[0];
-  const exitAngle = armAngles[safeExit];
 
   let svg = '';
+  const armStart = ringR + ringW / 2;
 
-  // Circle ring
-  svg += `<circle cx="${cx}" cy="${cy}" r="${r}" stroke="#fff" stroke-width="2.5" fill="none" opacity="0.45"/>`;
+  // 1. Thick donut ring
+  svg += `<circle cx="${cx}" cy="${cy}" r="${ringR}" stroke="#fff" stroke-width="${ringW}" fill="none"/>`;
 
-  // Route arc from entry to exit (counter-clockwise in SVG)
-  let sweep = entryAngle - exitAngle;
-  if (sweep <= 0) sweep += 360;
-  if (sweep >= 360) sweep = 359;
-  const sRad = entryAngle * Math.PI / 180;
-  const eRad = exitAngle * Math.PI / 180;
-  const ax1 = cx + r * Math.cos(sRad), ay1 = cy + r * Math.sin(sRad);
-  const ax2 = cx + r * Math.cos(eRad), ay2 = cy + r * Math.sin(eRad);
-  svg += `<path d="M${ax1.toFixed(1)},${ay1.toFixed(1)} A${r},${r} 0 ${sweep > 180 ? 1 : 0} 0 ${ax2.toFixed(1)},${ay2.toFixed(1)}" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/>`;
-
-  // Arm stubs
+  // 2. Arm stubs — thick lines from ring edge outward
   for (let i = 0; i < totalArms; i++) {
-    const angle = armAngles[i];
-    const rad = angle * Math.PI / 180;
-    const isExit = (i === safeExit);
-    const isEntry = (i === 0);
-    const len = (isExit || isEntry) ? armLenMain : armLenOther;
-    const x1 = cx + r * Math.cos(rad), y1 = cy + r * Math.sin(rad);
-    const x2 = cx + (r + len) * Math.cos(rad), y2 = cy + (r + len) * Math.sin(rad);
-    svg += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#fff" stroke-width="${armW}" stroke-linecap="butt" opacity="${(isExit || isEntry) ? '1' : '0.4'}"/>`;
+    const rad = armAngles[i] * Math.PI / 180;
+    const x1 = cx + armStart * Math.cos(rad);
+    const y1 = cy + armStart * Math.sin(rad);
+    const x2 = cx + (armStart + armLen) * Math.cos(rad);
+    const y2 = cy + (armStart + armLen) * Math.sin(rad);
+    svg += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#fff" stroke-width="${armW}" stroke-linecap="butt"/>`;
   }
 
-  // Arrowhead on exit arm
-  const exitRad = exitAngle * Math.PI / 180;
-  const tipX = cx + (r + armLenMain + 1) * Math.cos(exitRad);
-  const tipY = cy + (r + armLenMain + 1) * Math.sin(exitRad);
-  const hl = 7;
-  svg += `<polygon points="${tipX.toFixed(1)},${tipY.toFixed(1)} ${(tipX - hl * Math.cos(exitRad - 0.5)).toFixed(1)},${(tipY - hl * Math.sin(exitRad - 0.5)).toFixed(1)} ${(tipX - hl * Math.cos(exitRad + 0.5)).toFixed(1)},${(tipY - hl * Math.sin(exitRad + 0.5)).toFixed(1)}" fill="#fff"/>`;
-
-  // Exit number in centre
-  if (exitNum > 0) {
-    svg += `<text x="${cx}" y="${cy + 4.5}" text-anchor="middle" fill="#fff" font-size="12" font-weight="900" font-family="sans-serif">${exitNum}</text>`;
-  }
+  // 3. Large arrowhead on exit arm only
+  const exitRad = armAngles[safeExit] * Math.PI / 180;
+  const armEnd = armStart + armLen;
+  const tipX = cx + (armEnd + arrowL) * Math.cos(exitRad);
+  const tipY = cy + (armEnd + arrowL) * Math.sin(exitRad);
+  const perpRad = exitRad + Math.PI / 2;
+  const halfBase = arrowW / 2;
+  const b1x = cx + armEnd * Math.cos(exitRad) + halfBase * Math.cos(perpRad);
+  const b1y = cy + armEnd * Math.sin(exitRad) + halfBase * Math.sin(perpRad);
+  const b2x = cx + armEnd * Math.cos(exitRad) - halfBase * Math.cos(perpRad);
+  const b2y = cy + armEnd * Math.sin(exitRad) - halfBase * Math.sin(perpRad);
+  svg += `<polygon points="${tipX.toFixed(1)},${tipY.toFixed(1)} ${b1x.toFixed(1)},${b1y.toFixed(1)} ${b2x.toFixed(1)},${b2y.toFixed(1)}" fill="#fff"/>`;
 
   return `<svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">${svg}</svg>`;
 }
